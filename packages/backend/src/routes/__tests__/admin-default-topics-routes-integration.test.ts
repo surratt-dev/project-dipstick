@@ -509,7 +509,7 @@ describe.skipIf(!infraUp)("admin default-topics routes (real Postgres, #216)", (
       ];
       for (const r of responses) {
         expect(r.statusCode).toBeLessThan(300);
-        expect(r.json().scope).toBe("Applies to teams created from now on. Existing teams keep their current topics.");
+        expect(r.json().scope).toBe("Applies to teams created from now on. Existing teams keep their active topics as they are; an existing team that restores this topic from its archive gets this wording.");
       }
     });
 

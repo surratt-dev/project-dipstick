@@ -4,6 +4,7 @@ import {
   TOPIC_NAME_ACTIVE_CODE,
   findActiveNameConflict,
   normalizeTopicNameForMatch,
+  restoreRenamedNameActiveMessage,
 } from "@dipstick/shared";
 
 // ---------------------------------------------------------------------------
@@ -156,6 +157,17 @@ export function addNameBlockedMessage(storedName: string): string {
 
 export function restoreNameActiveMessage(storedName: string): string {
   return `Not restored. An active topic with this name already exists: ${quotedStoredName(storedName)}. Nothing was changed. Archive the active topic first if you want to restore this one.`;
+}
+
+/**
+ * #310 D6: the single-restore 409 text when the restore would RENAME the
+ * topic. Client-owned (the screen never shows server text, #299), but it embeds
+ * the shared contract sentence so the two cannot drift; the parity test in
+ * addCustomTopic.test.ts pins it. `appliedName` comes from TOPIC-002, the
+ * clicked name from the row.
+ */
+export function restoreRenamedConflictMessage(clickedName: string, appliedName: string): string {
+  return `Not restored. ${restoreRenamedNameActiveMessage(appliedName, clickedName)}`;
 }
 
 // Submit's own disabled reason while an active-name block stands (the inline

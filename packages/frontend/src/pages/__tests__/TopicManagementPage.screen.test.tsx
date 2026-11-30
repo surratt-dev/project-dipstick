@@ -38,7 +38,7 @@ const RESTORED_FAILED = "Restored 'Codebase Health', but the list couldn't be re
 
 const archiveOk = () => mockFetchResponse({ topicId: "topic-1", status: "archived", archivedAt: "2026-10-01T00:00:00.000Z" });
 const restoreOk = () =>
-  mockFetchResponse({ topicId: "topic-old", name: "Codebase Health", status: "active", displayOrder: 3, restoredAt: "2026-10-01T00:00:00.000Z" });
+  mockFetchResponse({ topicId: "topic-old", name: "Codebase Health", status: "active", displayOrder: 3, restoredAt: "2026-10-01T00:00:00.000Z", changedFields: [] });
 
 const threeActive = () =>
   makeTopics({
@@ -271,7 +271,7 @@ describe("refetches after Remove or Restore never replace the screen", () => {
 
     await act(async () => {
       restoreB.resolve(
-        mockFetchResponse({ topicId: "topic-older", name: "Flow", status: "active", displayOrder: 5, restoredAt: "2026-10-01T00:00:00.000Z" }),
+        mockFetchResponse({ topicId: "topic-older", name: "Flow", status: "active", displayOrder: 5, restoredAt: "2026-10-01T00:00:00.000Z", changedFields: [] }),
       );
     });
     await act(async () => {

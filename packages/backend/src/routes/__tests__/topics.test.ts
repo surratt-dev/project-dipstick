@@ -40,6 +40,7 @@ vi.mock("../../config.js", () => ({
 }));
 
 import Fastify from "fastify";
+import { DEFAULT_TOPICS_TEAM_ID } from "../../sessions/default-topics.js";
 import { topicRoutes } from "../topics.js";
 
 // ---------------------------------------------------------------------------
@@ -102,12 +103,12 @@ function mockPassAllArchiveGates(topicStatus: "active" = "active") {
 const VALID_BODY = { name: "Team Health", prompt: "How healthy does the team feel?", voteType: "finger" };
 
 /** Mock transaction client that returns queued responses per client.query() call. */
-function makeMockClient(queryResponses: Array<{ rows: unknown[] }> = []) {
+function makeMockClient(queryResponses: Array<{ rows: unknown[] } | Error> = []) {
   let callIndex = 0;
   const mockClientQuery = vi.fn((..._args: unknown[]) => {
     const resp = queryResponses[callIndex] ?? { rows: [] };
     callIndex++;
-    return Promise.resolve(resp);
+    return resp instanceof Error ? Promise.reject(resp) : Promise.resolve(resp);
   });
   return { query: mockClientQuery, release: vi.fn() };
 }
@@ -1655,13 +1656,36 @@ function mockRestoreTransaction(opts: {
   restoredAt?: Date;
   zeroRows?: boolean;
   activeTopics?: Array<{ id: string; name: string; display_order: number }>;
+  /** #310: the target's wording columns (defaults give an unlinked-free custom topic). */
+  target?: Partial<{
+    prompt: string;
+    first_session_description: string | null;
+    is_default: boolean;
+    template_topic_id: string | null;
+  }>;
+  /** #310: rows the template SELECT returns (issued only for a linked default), or an Error to inject. */
+  templateRows?: Array<{ id: string; name: string; prompt: string; first_session_description: string | null }> | Error;
 }) {
   const { newPosition, name = "Topic A", restoredAt = new Date("2026-09-30T00:00:00.000Z"), zeroRows = false } =
     opts;
-  const responses: Array<{ rows: unknown[] }> = [
+  const targetRow = {
+    id: "70000000-0000-4000-8000-000000000001",
+    name,
+    prompt: "Team prompt",
+    first_session_description: null,
+    status: "archived",
+    is_default: false,
+    template_topic_id: null,
+    ...opts.target,
+  };
+  const linked = targetRow.is_default && targetRow.template_topic_id !== null;
+  const responses: Array<{ rows: unknown[] } | Error> = [
     { rows: [] }, // BEGIN
     { rows: [] }, // pg_advisory_xact_lock
-    { rows: [{ id: "70000000-0000-4000-8000-000000000001", name, status: "archived" }] }, // target re-read (#299)
+    { rows: [targetRow] }, // target re-read (#299, widened by #310)
+    ...(linked
+      ? [opts.templateRows instanceof Error ? opts.templateRows : { rows: opts.templateRows ?? [] }] // template SELECT (#310)
+      : []),
     { rows: opts.activeTopics ?? [] }, // active topics (name rule, #299)
     { rows: [{ new_position: newPosition }] }, // MAX read
   ];
@@ -2016,11 +2040,318 @@ describe("POST /api/v1/teams/:teamId/topics/:topicId/restore — timing floor ap
     expect(mockApplyTimingFloor).toHaveBeenCalledTimes(1);
   });
 
+  // #310 0.6 (D10a/S6): the thrown path is floored, before the rethrow.
+  it("applies the timing floor on the thrown (500) path, as bulk restore does", async () => {
+    mockPassAllRestoreGates();
+    let n = 0;
+    const client = {
+      query: vi.fn((..._args: unknown[]) => {
+        n++;
+        if (n === 3) return Promise.reject(new Error("injected failure")); // target re-read
+        return Promise.resolve({ rows: [] });
+      }),
+      release: vi.fn(),
+    };
+    mockDbConnect.mockResolvedValueOnce(client);
+    const app = await buildApp();
+    const res = await app.inject({ method: "POST", url: "/api/v1/teams/11111111-1111-4111-8111-111111111111/topics/70000000-0000-4000-8000-000000000001/restore" });
+    expect(res.statusCode).toBe(500);
+    expect(mockApplyTimingFloor).toHaveBeenCalledTimes(1);
+    expect(client.query.mock.calls.map((c) => c[0])).toContain("ROLLBACK");
+    expect(client.release).toHaveBeenCalled();
+  });
+
   it("applies the timing floor on the 200 success branch", async () => {
     mockPassAllRestoreGates();
     mockRestoreTransaction({ newPosition: 2 });
     const app = await buildApp();
     await app.inject({ method: "POST", url: "/api/v1/teams/11111111-1111-4111-8111-111111111111/topics/70000000-0000-4000-8000-000000000001/restore" });
+    expect(mockApplyTimingFloor).toHaveBeenCalledTimes(1);
+  });
+});
+
+// -----------------------------------------------------------------------
+// restore-default-topics-current-template (#310) tasks 2.1-2.6, mocked DB.
+// The real-Postgres behaviour is pinned in restore-topic-integration.test.ts.
+// -----------------------------------------------------------------------
+describe("POST /api/v1/teams/:teamId/topics/:topicId/restore — current default wording (#310)", () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  const URL = "/api/v1/teams/11111111-1111-4111-8111-111111111111/topics/70000000-0000-4000-8000-000000000001/restore";
+  const TPL = "00000000-0000-4000-8000-0000000000a1";
+  const linkedTarget = { is_default: true, template_topic_id: TPL, prompt: "Old prompt", first_session_description: "Old desc" };
+  const tplRow = (over: Record<string, unknown> = {}) => ({
+    id: TPL,
+    name: "Delivery",
+    prompt: "New prompt",
+    first_session_description: "New desc",
+    ...over,
+  });
+  const sqls = (client: ReturnType<typeof makeMockClient>) => client.query.mock.calls.map((c) => c[0] as string);
+  const post = async (headers?: Record<string, string>, payload?: unknown) =>
+    (await buildApp()).inject({ method: "POST", url: URL, headers, payload: payload as never });
+
+  it("applies the template name, prompt and description in the one UPDATE (as parameters), and reports changedFields", async () => {
+    mockPassAllRestoreGates();
+    const client = mockRestoreTransaction({ newPosition: 3, name: "Pawns", target: linkedTarget, templateRows: [tplRow()] });
+    const res = await post();
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      status: "active",
+      displayOrder: 3,
+      changedFields: ["name", "prompt", "firstSessionDescription"],
+      wordingSource: "current_default",
+    });
+    const update = client.query.mock.calls.find((c) => (c[0] as string).includes("UPDATE topics"))!;
+    const params = update[1] as unknown[];
+    expect(params.slice(4)).toEqual(["Delivery", "New prompt", "New desc", true]);
+    const sql = update[0] as string;
+    expect(sql).not.toMatch(/team_annotation|annotation_updated|template_topic_id|DEFAULT_TOPICS|__default_topics__/);
+    expect(sql).toContain("updated_at = CASE WHEN $8::boolean THEN now() ELSE updated_at END");
+  });
+
+  it("template SELECT: one plain explicit-column statement inside the lock, bound to the sentinel constant", async () => {
+    mockPassAllRestoreGates();
+    const client = mockRestoreTransaction({ newPosition: 2, target: linkedTarget, templateRows: [tplRow()] });
+    await post();
+    const all = sqls(client);
+    const tplIdx = all.findIndex((q) => q.includes("first_session_description FROM topics WHERE id = ANY($1)"));
+    expect(tplIdx).toBeGreaterThan(all.findIndex((q) => q.includes("pg_advisory_xact_lock")));
+    expect(tplIdx).toBeLessThan(all.findIndex((q) => q.includes("UPDATE topics")));
+    expect(all.filter((q) => q.includes("ANY($1)"))).toHaveLength(1);
+    expect(all[tplIdx]).not.toMatch(/FOR SHARE|\*/);
+    expect(client.query.mock.calls[tplIdx]![1]).toEqual([[TPL], DEFAULT_TOPICS_TEAM_ID]);
+  });
+
+  it("changedFields is [] and updated_at is not advanced when the template equals the team copy", async () => {
+    mockPassAllRestoreGates();
+    const client = mockRestoreTransaction({
+      newPosition: 2,
+      name: "Delivery",
+      target: { ...linkedTarget, prompt: "New prompt", first_session_description: "New desc" },
+      templateRows: [tplRow()],
+    });
+    const res = await post();
+    expect(res.json()).toMatchObject({ changedFields: [], wordingSource: "current_default" });
+    const update = client.query.mock.calls.find((c) => (c[0] as string).includes("UPDATE topics"))!;
+    expect((update[1] as unknown[])[7]).toBe(false);
+  });
+
+  it("audit metadata carries field names only, never text", async () => {
+    mockPassAllRestoreGates();
+    const client = mockRestoreTransaction({ newPosition: 2, name: "Pawns", target: linkedTarget, templateRows: [tplRow()] });
+    await post();
+    const audit = client.query.mock.calls.find((c) => (c[0] as string).includes("INSERT INTO audit_log"))!;
+    const meta = JSON.parse((audit[1] as unknown[])[5] as string);
+    expect(meta).toEqual({
+      topic_id: "70000000-0000-4000-8000-000000000001",
+      changed_fields: ["name", "prompt", "firstSessionDescription"],
+    });
+    const blob = JSON.stringify(audit[1]);
+    for (const text of ["Delivery", "New prompt", "New desc", "Old prompt", "Pawns"]) expect(blob).not.toContain(text);
+  });
+
+  it("custom topic: no template query, wordingSource absent, changedFields [], audit changed_fields []", async () => {
+    mockPassAllRestoreGates();
+    const client = mockRestoreTransaction({ newPosition: 2 });
+    const res = await post();
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.changedFields).toEqual([]);
+    expect("wordingSource" in body).toBe(false);
+    expect(sqls(client).some((q) => q.includes("ANY($1)"))).toBe(false);
+    const audit = client.query.mock.calls.find((c) => (c[0] as string).includes("INSERT INTO audit_log"))!;
+    expect(JSON.parse((audit[1] as unknown[])[5] as string).changed_fields).toEqual([]);
+  });
+
+  it("unlinked default: no template query, restores the team copy", async () => {
+    mockPassAllRestoreGates();
+    const client = mockRestoreTransaction({ newPosition: 2, target: { is_default: true, template_topic_id: null } });
+    const res = await post();
+    expect(res.json()).toMatchObject({ changedFields: [], wordingSource: "team_copy" });
+    expect(sqls(client).some((q) => q.includes("ANY($1)"))).toBe(false);
+  });
+
+  it("retired, missing and foreign-linked template (the sentinel-scoped read returns nothing): team copy, unchanged", async () => {
+    mockPassAllRestoreGates();
+    const client = mockRestoreTransaction({ newPosition: 2, name: "Pawns", target: linkedTarget, templateRows: [] });
+    const res = await post();
+    expect(res.json()).toMatchObject({ name: "Pawns", changedFields: [], wordingSource: "team_copy" });
+    const update = client.query.mock.calls.find((c) => (c[0] as string).includes("UPDATE topics"))!;
+    expect((update[1] as unknown[]).slice(4)).toEqual(["Pawns", "Old prompt", "Old desc", false]);
+  });
+
+  it("anomalous template row: team copy, one text-free warning", async () => {
+    mockPassAllRestoreGates();
+    const warn = vi.fn();
+    mockRestoreTransaction({ newPosition: 2, name: "Pawns", target: linkedTarget, templateRows: [tplRow({ name: "   " })] });
+    const app = Fastify();
+    app.decorateRequest("session", null);
+    app.addHook("onRequest", async (request) => {
+      (request as unknown as Record<string, unknown>).session = { userId: "user-1" };
+      const log = Object.create(request.log) as typeof request.log;
+      log.warn = warn as unknown as typeof log.warn;
+      request.log = log;
+    });
+    app.register(topicRoutes);
+    await app.ready();
+    const res = await app.inject({ method: "POST", url: URL });
+    expect(res.json()).toMatchObject({ name: "Pawns", wordingSource: "team_copy", changedFields: [] });
+    expect(warn).toHaveBeenCalledTimes(1);
+    const [fields, msg] = warn.mock.calls[0] as [Record<string, unknown>, string];
+    expect(msg).toBe("restore.template_row_anomalous");
+    expect(Object.keys(fields).sort()).toEqual(["reason", "teamId", "templateTopicId"]);
+  });
+
+  it("409 on the applied (template) name: contract message, archived row unchanged, no UPDATE, no audit row", async () => {
+    mockPassAllRestoreGates();
+    const client = mockRestoreTransaction({
+      newPosition: 2,
+      name: "Pawns",
+      target: linkedTarget,
+      templateRows: [tplRow()],
+      activeTopics: [{ id: "active-1", name: "delivery", display_order: 1 }],
+    });
+    const res = await post();
+    expect(res.statusCode).toBe(409);
+    const err = res.json().error;
+    expect(err.code).toBe("TOPIC_NAME_ACTIVE");
+    expect(err.message).toBe(
+      '"Delivery" (restoring "Pawns") is already in use by an active topic. Archive that topic first, or leave this one archived.',
+    );
+    expect(err.conflictingTopicId).toBe("active-1");
+    expect(err.conflictingName).toBe("delivery");
+    expect(Object.keys(err).sort()).toEqual(["category", "code", "conflictingName", "conflictingTopicId", "correlationId", "message"]);
+    const all = sqls(client);
+    expect(all.some((q) => q.includes("UPDATE topics"))).toBe(false);
+    expect(all.some((q) => q.includes("INSERT INTO audit_log"))).toBe(false);
+    expect(all).toContain("ROLLBACK");
+    expect(mockApplyTimingFloor).toHaveBeenCalledTimes(1);
+  });
+
+  it("409 for a custom or unlinked topic keeps today's message", async () => {
+    mockPassAllRestoreGates();
+    mockRestoreTransaction({ newPosition: 2, name: "Safety", activeTopics: [{ id: "a", name: "safety", display_order: 1 }] });
+    const res = await post();
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.message).toBe("An active topic with this name already exists.");
+  });
+
+  it("an already-active target answers 422 before any template read", async () => {
+    mockPassAllRestoreGates();
+    const c2 = makeMockClient([
+      { rows: [] },
+      { rows: [] },
+      { rows: [{ id: "70000000-0000-4000-8000-000000000001", name: "Pawns", prompt: "p", first_session_description: null, status: "active", is_default: true, template_topic_id: TPL }] },
+      { rows: [] },
+    ]);
+    mockDbConnect.mockResolvedValueOnce(c2);
+    const res = await post();
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe("TOPIC_ALREADY_ACTIVE");
+    expect(c2.query.mock.calls.some((c) => (c[0] as string).includes("ANY($1)"))).toBe(false);
+  });
+
+  it("no opt-out: keepWording body, X-Keep-Wording header and an application_admin all match the baseline", async () => {
+    const baseline = async (headers?: Record<string, string>, payload?: unknown, admin = false) => {
+      vi.resetAllMocks();
+      if (admin) {
+        mockAuthQuery("application_admin", false);
+        mockTeamExists(true);
+        mockLockCount(1);
+        mockTopicExists("archived");
+      } else {
+        mockPassAllRestoreGates();
+      }
+      const client = mockRestoreTransaction({ newPosition: 2, name: "Pawns", target: linkedTarget, templateRows: [tplRow()] });
+      const res = await post(headers, payload);
+      const update = client.query.mock.calls.find((c) => (c[0] as string).includes("UPDATE topics"))!;
+      return { status: res.statusCode, changed: res.json().changedFields, params: (update[1] as unknown[]).slice(4) };
+    };
+    const base = await baseline();
+    expect(base.status).toBe(200);
+    expect(await baseline({ "content-type": "application/json" }, { keepWording: true })).toEqual(base);
+    expect(await baseline({ "x-keep-wording": "1" })).toEqual(base);
+    expect(await baseline(undefined, undefined, true)).toEqual(base);
+  });
+
+  it("fail closed: a template read error is an error response with the floor applied, never a team_copy restore", async () => {
+    mockPassAllRestoreGates();
+    const client = mockRestoreTransaction({ newPosition: 2, name: "Pawns", target: linkedTarget, templateRows: new Error("template read failed") });
+    const res = await post();
+    expect(res.statusCode).toBe(500);
+    expect(mockApplyTimingFloor).toHaveBeenCalledTimes(1);
+    const all = sqls(client);
+    expect(all).toContain("ROLLBACK");
+    expect(all.some((q) => q.includes("UPDATE topics"))).toBe(false);
+    expect(all.some((q) => q.includes("INSERT INTO audit_log"))).toBe(false);
+    expect(all).not.toContain("COMMIT");
+    expect(mockEmitAuditEvent).not.toHaveBeenCalled();
+    expect(client.release).toHaveBeenCalled();
+    // Stands in for an abort or timeout: both surface as a rejected query.
+  });
+
+  // 6.1: seeded text never reaches a log line or emitted audit event (success, 409, error).
+  it("log and audit-event hygiene: no seeded topic text on success, 409 or an injected error", async () => {
+    const logged: unknown[] = [];
+    const build = async () => {
+      const app = Fastify();
+      app.decorateRequest("session", null);
+      app.addHook("onRequest", async (request) => {
+        (request as unknown as Record<string, unknown>).session = { userId: "facilitator-1" };
+        const log = Object.create(request.log) as typeof request.log;
+        for (const level of ["trace", "debug", "info", "warn", "error", "fatal"] as const) {
+          (log as unknown as Record<string, unknown>)[level] = (...a: unknown[]) => logged.push(a);
+        }
+        request.log = log;
+      });
+      app.register(topicRoutes);
+      await app.ready();
+      return app;
+    };
+    const tpl = tplRow({ name: "SEED-NAME", prompt: "SEED-PROMPT", first_session_description: "SEED-DESC" });
+    const target = { ...linkedTarget, prompt: "SEED-OLDPROMPT" };
+    mockPassAllRestoreGates();
+    mockRestoreTransaction({ newPosition: 2, name: "SEED-OLDNAME", target, templateRows: [tpl] });
+    await (await build()).inject({ method: "POST", url: URL });
+    vi.resetAllMocks();
+    mockPassAllRestoreGates();
+    mockRestoreTransaction({
+      newPosition: 2,
+      name: "SEED-OLDNAME",
+      target,
+      templateRows: [tpl],
+      activeTopics: [{ id: "x", name: "seed-name", display_order: 1 }],
+    });
+    await (await build()).inject({ method: "POST", url: URL });
+    vi.resetAllMocks();
+    mockPassAllRestoreGates();
+    mockRestoreTransaction({ newPosition: 2, name: "SEED-OLDNAME", target, templateRows: new Error("boom") });
+    await (await build()).inject({ method: "POST", url: URL });
+    const seen = JSON.stringify([logged, mockEmitAuditEvent.mock.calls]);
+    for (const seed of ["SEED-NAME", "SEED-PROMPT", "SEED-DESC", "SEED-OLDNAME", "SEED-OLDPROMPT"]) {
+      expect(seen).not.toContain(seed);
+    }
+  });
+
+  it("a 600-character template description (over the team Add limit, within the template limit) restores at current wording", async () => {
+    mockPassAllRestoreGates();
+    const client = mockRestoreTransaction({
+      newPosition: 2,
+      target: linkedTarget,
+      templateRows: [tplRow({ first_session_description: "d".repeat(600) })],
+    });
+    const res = await post();
+    expect(res.statusCode).toBe(200);
+    expect(res.json().wordingSource).toBe("current_default");
+    const upd = client.query.mock.calls.find((c) => String(c[0]).includes("UPDATE topics"))!;
+    expect(upd[1] as unknown[]).toContain("d".repeat(600));
+  });
+
+  it("applies the timing floor on the template-read success path", async () => {
+    mockPassAllRestoreGates();
+    mockRestoreTransaction({ newPosition: 2, target: linkedTarget, templateRows: [tplRow()] });
+    await post();
     expect(mockApplyTimingFloor).toHaveBeenCalledTimes(1);
   });
 });
@@ -2673,7 +3004,7 @@ describe("topic write routes — non-canonical teamId (implementation review M1)
 // The mock call order for non-template teams is unchanged (D2): the template
 // check is a constant comparison after the existing existence query.
 // ---------------------------------------------------------------------------
-const TEMPLATE_TEAM_ID = "00000000-0000-0000-0000-000000000001";
+const TEMPLATE_TEAM_ID = DEFAULT_TOPICS_TEAM_ID;
 const TEMPLATE_TOPIC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
 const TEMPLATE_ROUTES = [

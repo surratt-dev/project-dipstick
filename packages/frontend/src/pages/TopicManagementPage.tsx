@@ -26,6 +26,7 @@ import {
   isAddFormDirty,
   parseTopicConflict,
   restoreNameActiveMessage,
+  restoreRenamedConflictMessage,
   validateAddForm,
 } from "./addCustomTopic.js";
 import type { AddFieldErrors, AddFormValues, DuplicateMatch } from "./addCustomTopic.js";
@@ -44,6 +45,7 @@ import {
   BULK_RESTORE_NOT_FOUND,
   BULK_RESTORE_TITLE,
   bulkResultLine,
+  restoreWordingLine,
   canShowRestoreControls,
   skippedLine,
 } from "./bulkRestoreCopy.js";
@@ -619,7 +621,7 @@ function RestoreTopicDialog({ state, teamName, onCancel, onConfirm }: RestoreTop
       }}
     >
       <p id="restore-topic-dialog-heading" data-testid="restore-topic-dialog-heading">
-        Restore &ldquo;{topic.name}&rdquo; for {teamName}? Historical data will be restored.
+        Restore &ldquo;{topic.appliedName}&rdquo; for {teamName}? Historical data will be restored.
       </p>
       <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.75rem" }}>
         <button
@@ -671,7 +673,17 @@ export function TopicManagementPage() {
 
   // Design.md Decisions 6 and 11: the screen message region.
   const [screenMessage, setScreenMessage] = useState<ScreenMessage>(null);
-  const clearScreenMessage = useCallback(() => setScreenMessage(null), []);
+  // #310 D19: the per-topic wording lines (topicId -> text) shown after a
+  // restore. In memory only. Set AFTER the restore's own refetch resolves, and
+  // cleared with the screen message by every next restore or write action
+  // (each calls clearScreenMessage) and by navigation (the teamId-keyed route
+  // remounts). The restore's own refetch never calls it, so it cannot erase a
+  // line it just made room for.
+  const [restoreLines, setRestoreLines] = useState<Record<string, string>>({});
+  const clearScreenMessage = useCallback(() => {
+    setScreenMessage(null);
+    setRestoreLines((current) => (Object.keys(current).length === 0 ? current : {}));
+  }, []);
 
   // zero-topic-team-recovery (#200): an assign-defaults request is in flight.
   // The ref is the double-click guard (state updates after the click handler
@@ -964,7 +976,12 @@ export function TopicManagementPage() {
             setRestoreState({
               status: "error",
               topicId: topic.topicId,
-              message: restoreNameActiveMessage(conflict.conflictingName),
+              // #310: a renamed default names both the clicked and the applied
+              // (template) name; otherwise the unchanged #299 text.
+              message:
+                topic.appliedName !== topic.name
+                  ? restoreRenamedConflictMessage(topic.name, topic.appliedName)
+                  : restoreNameActiveMessage(conflict.conflictingName),
             });
             return;
           }
@@ -977,13 +994,17 @@ export function TopicManagementPage() {
           return;
         }
 
-        (await res.json()) as RestoreTopicResponse;
+        const restored = (await res.json()) as RestoreTopicResponse;
 
         // Success — refresh the list quietly, then close the dialog (Task
         // 6.3; topic-add-form-and-empty-state design.md Decision 2): the
         // restored topic disappears from archived[] and appears in
         // active[] on the next fetch.
-        await finishAfterTopicWrite(restoredRefetchFailedMessage(topic.name));
+        await finishAfterTopicWrite(restoredRefetchFailedMessage(restored.name));
+        // #310 D19: the wording line is set AFTER the refetch resolves, so the
+        // refetch cannot clear it. Nothing is set when no line applies.
+        const line = restoreWordingLine(restored);
+        setRestoreLines(line === null ? {} : { [restored.topicId]: line });
         // Implementation review S1: as in submitArchive, close the dialog
         // only if it still belongs to this call.
         setRestoreState((current) =>
@@ -1451,14 +1472,17 @@ export function TopicManagementPage() {
   // bulk-restore-default-topics (#218) -- "Restore default topics"
   //
   // The preview is the shared planDefaultRestore run on the loaded lists (the
-  // same function the server runs), so it cannot drift from server behavior.
+  // same function the server runs). It cannot drift from server behavior
+  // because both sides feed the planner the same APPLIED names: the server
+  // plans on the template name a restore applies, TOPIC-002 reports that name
+  // as `appliedName` (#310 D18), and this preview feeds it, never `name`.
   // The control is hidden unless the caller can act (the single-Restore
   // predicate), the team is unlocked and something is restorable.
   // -------------------------------------------------------------------------
   const bulkPlan = planDefaultRestore(
     data.archived
       .filter((topic) => topic.isDefault)
-      .map((topic) => ({ id: topic.topicId, name: topic.name, displayOrder: topic.displayOrder ?? 0 })),
+      .map((topic) => ({ id: topic.topicId, name: topic.appliedName, displayOrder: topic.displayOrder ?? 0 })),
     data.active.map((topic) => topic.name),
   );
   const canBulkRestore =
@@ -1496,6 +1520,15 @@ export function TopicManagementPage() {
           "The default topics were restored, but the list couldn't be refreshed. Reload the page to see them.",
         );
         setBulkResult({ body: result.body, previewed });
+        // #310 D19: one line per applicable row, keyed by topic id and naming
+        // the APPLIED name from the response (the row may now sit in the active
+        // list under a different name). Set after the refetch; no aggregate banner.
+        const lines: Record<string, string> = {};
+        for (const entry of result.body.restored) {
+          const line = restoreWordingLine(entry);
+          if (line !== null) lines[entry.topicId] = `${entry.name}: ${line}`;
+        }
+        setRestoreLines(lines);
       } else if (result.kind === "forbidden" || result.kind === "not_found" || result.kind === "locked") {
         // The caller's standing or the team's state changed: show the notice
         // and refetch so the screen and the control reflect current state.
@@ -1993,6 +2026,15 @@ export function TopicManagementPage() {
                   {topic.name}
                   {!topic.isDefault && <CustomTag topicId={topic.topicId} />}
                 </h3>
+                {restoreLines[topic.topicId] !== undefined && (
+                  <p
+                    role="status"
+                    data-testid={`restore-wording-line-${topic.topicId}`}
+                    style={{ color: "#616161", margin: "0.25rem 0" }}
+                  >
+                    {restoreLines[topic.topicId]}
+                  </p>
+                )}
                 <div data-testid={`topic-prompt-${topic.topicId}`}>{topic.prompt}</div>
                 <div data-testid={`topic-vote-type-${topic.topicId}`} style={{ color: "#616161" }}>
                   {VOTE_TYPE_LABELS[topic.voteType] ?? topic.voteType}

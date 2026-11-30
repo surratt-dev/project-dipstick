@@ -68,9 +68,9 @@ describe.skipIf(!infraUp)("POST .../topics/restore-defaults (real Postgres)", ()
     const res = await (await appFor(actor)).inject({ method: "POST", url: url(team) });
     expect(res.statusCode).toBe(200);
     expect(res.json().restored).toEqual([
-      { topicId: b, name: "B", displayOrder: 4 },
-      { topicId: a, name: "A", displayOrder: 5 },
-      { topicId: c, name: "C", displayOrder: 6 },
+      { topicId: b, name: "B", displayOrder: 4, changedFields: [], wordingSource: "team_copy" },
+      { topicId: a, name: "A", displayOrder: 5, changedFields: [], wordingSource: "team_copy" },
+      { topicId: c, name: "C", displayOrder: 6, changedFields: [], wordingSource: "team_copy" },
     ]);
     const rows = await db.query<{ id: string; status: string; restored_by: string | null }>(
       `SELECT id, status, restored_by FROM topics WHERE id = ANY($1)`,
@@ -123,8 +123,8 @@ describe.skipIf(!infraUp)("POST .../topics/restore-defaults (real Postgres)", ()
     const res = await (await appFor(actor)).inject({ method: "POST", url: url(team) });
     expect(res.statusCode).toBe(200);
     expect(res.json().restored).toEqual([
-      { topicId: a, name: "A", displayOrder: -2 },
-      { topicId: b, name: "B", displayOrder: -1 },
+      { topicId: a, name: "A", displayOrder: -2, changedFields: [], wordingSource: "team_copy" },
+      { topicId: b, name: "B", displayOrder: -1, changedFields: [], wordingSource: "team_copy" },
     ]);
   });
 

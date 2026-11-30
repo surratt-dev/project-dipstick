@@ -39,8 +39,10 @@ vi.mock("../../config.js", () => ({
 }));
 
 import Fastify from "fastify";
+import { DEFAULT_TOPICS_TEAM_ID } from "../../sessions/default-topics.js";
 import { topicRoutes } from "../topics.js";
 import { enforceTopicWriteRateLimit } from "./helpers/topic-write-rate-limit-mock.js";
+import { TOPIC_NAME_PARITY_PAIRS } from "@dipstick/shared";
 
 const TEAM = "11111111-1111-4111-8111-111111111111";
 const URL = `/api/v1/teams/${TEAM}/topics/restore-defaults`;
@@ -68,9 +70,21 @@ function mockPassGates() {
   mockGates();
 }
 
-type Row = { id: string; name: string; display_order: number };
+type Row = {
+  id: string;
+  name: string;
+  display_order: number;
+  // #310: wording columns and link; default to an UNLINKED default (team copy).
+  prompt?: string;
+  first_session_description?: string | null;
+  is_default?: boolean;
+  template_topic_id?: string | null;
+};
+type TemplateRow = { id: string; name: string; prompt: string; first_session_description: string | null };
 interface TxOpts {
   archived: Row[];
+  /** #310: rows the single template SELECT returns, or an Error to inject. */
+  template?: TemplateRow[] | Error;
   active?: Array<{ name: string; display_order: number }>;
   updateRows?: number; // override affected rows
   failAuditInsert?: boolean;
@@ -81,7 +95,21 @@ function mockTx(opts: TxOpts) {
     release: vi.fn(),
     query: vi.fn(async (sql: string, params: unknown[] = []) => {
       calls.push({ sql, params });
-      if (/FROM topics\s+WHERE team_id = \$1 AND status = 'archived'/.test(sql)) return { rows: opts.archived };
+      if (/FROM topics\s+WHERE team_id = \$1 AND status = 'archived'/.test(sql)) {
+        return {
+          rows: opts.archived.map((r) => ({
+            prompt: `${r.name} prompt`,
+            first_session_description: null,
+            is_default: true,
+            template_topic_id: null,
+            ...r,
+          })),
+        };
+      }
+      if (/first_session_description FROM topics WHERE id = ANY\(\$1\)/.test(sql)) {
+        if (opts.template instanceof Error) throw opts.template;
+        return { rows: opts.template ?? [] };
+      }
       if (/FROM topics WHERE team_id = \$1 AND status = 'active'/.test(sql)) return { rows: opts.active ?? [] };
       if (/^\s*UPDATE topics/.test(sql)) {
         const ids = params[0] as string[];
@@ -215,9 +243,9 @@ describe("POST .../topics/restore-defaults", () => {
       expect(res.headers["cache-control"]).toBe("no-store");
       expect(res.json()).toEqual({
         restored: [
-          { topicId: "b", name: "B", displayOrder: 8 },
-          { topicId: "a", name: "A", displayOrder: 9 },
-          { topicId: "c", name: "C", displayOrder: 10 },
+          { topicId: "b", name: "B", displayOrder: 8, changedFields: [], wordingSource: "team_copy" },
+          { topicId: "a", name: "A", displayOrder: 9, changedFields: [], wordingSource: "team_copy" },
+          { topicId: "c", name: "C", displayOrder: 10, changedFields: [], wordingSource: "team_copy" },
         ],
         skipped: [],
       });
@@ -266,7 +294,7 @@ describe("POST .../topics/restore-defaults", () => {
       const app = await buildApp();
       const res = await app.inject({ method: "POST", url: URL });
       expect(res.json()).toEqual({
-        restored: [{ topicId: "b", name: "Delivery", displayOrder: 2 }],
+        restored: [{ topicId: "b", name: "Delivery", displayOrder: 2, changedFields: [], wordingSource: "team_copy" }],
         skipped: [{ topicId: "a", name: "Code Quality", reason: "NAME_ACTIVE" }],
       });
     });
@@ -427,6 +455,282 @@ describe("POST .../topics/restore-defaults", () => {
       app = await buildApp();
       await app.inject({ method: "POST", url: URL });
       expect(mockApplyTimingFloor).toHaveBeenCalledTimes(1);
+    });
+  });
+  // -------------------------------------------------------------------------
+  // restore-default-topics-current-template (#310) tasks 3.1-3.4, mocked DB.
+  // Real-Postgres coverage is in restore-current-wording-integration.test.ts.
+  // -------------------------------------------------------------------------
+  describe("current default wording (#310)", () => {
+    const T1 = "00000000-0000-4000-8000-0000000000a1";
+    const T2 = "00000000-0000-4000-8000-0000000000a2";
+    const linked = (id: string, name: string, order: number, tpl: string, over: Partial<Row> = {}): Row => ({
+      id,
+      name,
+      display_order: order,
+      prompt: "old prompt",
+      first_session_description: "old desc",
+      template_topic_id: tpl,
+      ...over,
+    });
+    const tplRow = (id: string, over: Partial<TemplateRow> = {}): TemplateRow => ({
+      id,
+      name: "Delivery",
+      prompt: "new prompt",
+      first_session_description: "new desc",
+      ...over,
+    });
+    const run = async (opts: TxOpts, headers?: Record<string, string>, payload?: unknown) => {
+      mockPassGates();
+      const tx = mockTx(opts);
+      const app = await buildApp();
+      const res = await app.inject({ method: "POST", url: URL, headers, payload: payload as never });
+      return { res, ...tx };
+    };
+    const updateOf = (calls: Array<{ sql: string; params: unknown[] }>) => calls.find((c) => /^\s*UPDATE topics/.test(c.sql))!;
+
+    it("applies the template name, prompt and description in ONE five-array UPDATE and reports changedFields", async () => {
+      const { res, calls } = await run({
+        archived: [linked("a", "Pawns", 1, T1)],
+        template: [tplRow(T1)],
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().restored).toEqual([
+        {
+          topicId: "a",
+          name: "Delivery",
+          displayOrder: 1,
+          changedFields: ["name", "prompt", "firstSessionDescription"],
+          wordingSource: "current_default",
+        },
+      ]);
+      const u = updateOf(calls);
+      expect(u.params.slice(0, 5)).toEqual([["a"], [1], ["Delivery"], ["new prompt"], ["new desc"]]);
+      expect(u.sql).toContain("unnest($1::uuid[], $2::int[], $3::text[], $4::text[], $5::text[])");
+      expect(u.sql).not.toMatch(/team_annotation|template_topic_id|DEFAULT_TOPICS|__default_topics__/);
+      expect(u.sql).toContain("updated_at = CASE");
+      // The template read is a separate, plain SELECT.
+      const tplCall = calls.find((c) => /ANY\(\$1\)/.test(c.sql))!;
+      expect(tplCall.params).toEqual([[T1], DEFAULT_TOPICS_TEAM_ID]);
+      expect(calls.filter((c) => /ANY\(\$1\)/.test(c.sql))).toHaveLength(1);
+    });
+
+    it("preserves a NULL template description (not coerced to empty)", async () => {
+      const { calls } = await run({
+        archived: [linked("a", "Pawns", 1, T1)],
+        template: [tplRow(T1, { first_session_description: null })],
+      });
+      expect(updateOf(calls).params[4]).toEqual([null]);
+    });
+
+    it("audit changed_fields is an id-to-names object that omits ids with none, and carries no text", async () => {
+      const { calls } = await run({
+        archived: [
+          linked("a", "Pawns", 1, T1),
+          linked("b", "Delivery", 2, T2, { prompt: "same", first_session_description: "same" }),
+        ],
+        template: [tplRow(T1, { name: "Renamed" }), tplRow(T2, { name: "Delivery", prompt: "same", first_session_description: "same" })],
+      });
+      const insert = calls.find((c) => /INSERT INTO audit_log/.test(c.sql))!;
+      const raw = insert.params[5] as string;
+      expect(JSON.parse(raw).changed_fields).toEqual({ a: ["name", "prompt", "firstSessionDescription"] });
+      for (const text of ["Renamed", "new prompt", "new desc", "old prompt", "Pawns"]) expect(raw).not.toContain(text);
+    });
+
+    it("renamed template that collides with an active topic: skipped on the TEMPLATE name, no signal fields, row untouched", async () => {
+      const { res, calls } = await run({
+        archived: [linked("a", "Pawns", 1, T1)],
+        template: [tplRow(T1)],
+        active: [{ name: "delivery", display_order: 1 }],
+      });
+      expect(res.json()).toEqual({
+        restored: [],
+        skipped: [{ topicId: "a", name: "Delivery", reason: "NAME_ACTIVE" }],
+      });
+      expect(calls.some((c) => /UPDATE|INSERT/.test(c.sql))).toBe(false);
+    });
+
+    it("renamed template without a collision restores under the new name", async () => {
+      const { res } = await run({
+        archived: [linked("a", "Pawns", 1, T1)],
+        template: [tplRow(T1)],
+        active: [{ name: "Other", display_order: 1 }],
+      });
+      expect(res.json().restored[0]).toMatchObject({ topicId: "a", name: "Delivery" });
+    });
+
+    it("duplicate linked rows: the earlier in restore order wins, the other is skipped NAME_ACTIVE", async () => {
+      const { res } = await run({
+        archived: [linked("z", "Pawns", 5, T1), linked("a", "Pawns", 2, T1)],
+        template: [tplRow(T1)],
+      });
+      expect(res.json().restored.map((r: { topicId: string }) => r.topicId)).toEqual(["a"]);
+      expect(res.json().skipped).toEqual([{ topicId: "z", name: "Delivery", reason: "NAME_ACTIVE" }]);
+    });
+
+    it("two templates renamed to one name: the earlier wins, the second is skipped with the template name", async () => {
+      const { res } = await run({
+        archived: [linked("a", "One", 1, T1), linked("b", "Two", 2, T2)],
+        template: [tplRow(T1), tplRow(T2)],
+      });
+      expect(res.json().restored.map((r: { topicId: string }) => r.topicId)).toEqual(["a"]);
+      expect(res.json().skipped).toEqual([{ topicId: "b", name: "Delivery", reason: "NAME_ACTIVE" }]);
+    });
+
+    it("parity: the bulk applied-name rule agrees with the shared Add/single name pairs for a renamed template", async () => {
+      for (const { existing, candidate, duplicate } of TOPIC_NAME_PARITY_PAIRS) {
+        vi.resetAllMocks();
+        mockApplyTimingFloor.mockResolvedValue(undefined);
+        enforceTopicWriteRateLimit.mockImplementation(async () => "allowed");
+        const { res } = await run({
+          archived: [linked("a", "Old name", 1, T1)],
+          // The template carries the candidate as its (applied) name.
+          template: [tplRow(T1, { name: candidate || "x" })],
+          active: [{ name: existing, display_order: 1 }],
+        });
+        if (candidate === "") continue; // an empty template name is anomalous, covered below
+        expect(res.json().skipped.length === 1, `${JSON.stringify({ existing, candidate })}`).toBe(duplicate);
+      }
+    });
+
+    it("retired, missing, foreign-linked and unlinked rows restore as is with team_copy", async () => {
+      const { res, calls } = await run({
+        archived: [
+          linked("a", "Retired", 1, T1), // not in the active template read
+          linked("b", "Foreign", 2, "99999999-0000-4000-8000-000000000009"), // another team's id: sentinel scope returns nothing
+          { id: "c", name: "Unlinked", display_order: 3, template_topic_id: null },
+        ],
+        template: [],
+      });
+      expect(res.json().restored).toEqual([
+        { topicId: "a", name: "Retired", displayOrder: 1, changedFields: [], wordingSource: "team_copy" },
+        { topicId: "b", name: "Foreign", displayOrder: 2, changedFields: [], wordingSource: "team_copy" },
+        { topicId: "c", name: "Unlinked", displayOrder: 3, changedFields: [], wordingSource: "team_copy" },
+      ]);
+      // Each row passes its OWN values through the same UPDATE shape.
+      expect(updateOf(calls).params.slice(2, 5)).toEqual([
+        ["Retired", "Foreign", "Unlinked"],
+        ["old prompt", "old prompt", "Unlinked prompt"],
+        ["old desc", "old desc", null],
+      ]);
+      expect(JSON.parse(calls.find((c) => /INSERT INTO audit_log/.test(c.sql))!.params[5] as string).changed_fields).toEqual({});
+    });
+
+    it("anomalous template row: team copy and ONE text-free warning", async () => {
+      mockPassGates();
+      mockTx({ archived: [linked("a", "Pawns", 1, T1), linked("b", "Other", 2, T1)], template: [tplRow(T1, { name: "   " })] });
+      const warn = vi.fn();
+      const app = Fastify();
+      app.decorateRequest("session", null);
+      app.addHook("onRequest", async (request) => {
+        (request as unknown as Record<string, unknown>).session = { userId: "facilitator-1" };
+        const log = Object.create(request.log) as typeof request.log;
+        log.warn = warn as unknown as typeof log.warn;
+        request.log = log;
+      });
+      app.register(topicRoutes);
+      await app.ready();
+      const res = await app.inject({ method: "POST", url: URL });
+      expect(res.json().restored.map((r: { wordingSource: string }) => r.wordingSource)).toEqual(["team_copy", "team_copy"]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const [fields, msg] = warn.mock.calls[0] as [Record<string, unknown>, string];
+      expect(msg).toBe("restore.template_row_anomalous");
+      expect(fields).toEqual({ teamId: TEAM, templateTopicId: T1, reason: "invalid_name" });
+    });
+
+    it("a non-default row would have wordingSource absent and changedFields [] (defensive: bulk selects defaults only)", async () => {
+      const { res } = await run({ archived: [{ id: "a", name: "Custom", display_order: 1, is_default: false }] });
+      const entry = res.json().restored[0];
+      expect(entry.changedFields).toEqual([]);
+      expect("wordingSource" in entry).toBe(false);
+    });
+
+    it("a template read error rolls back everything, applies the floor, and never restores as team_copy", async () => {
+      const { res, calls } = await run({
+        archived: [linked("a", "Pawns", 1, T1), { id: "b", name: "Unlinked", display_order: 2 }],
+        template: new Error("template read failed"),
+      });
+      expect(res.statusCode).toBe(500);
+      expect(calls.some((c) => c.sql === "ROLLBACK")).toBe(true);
+      expect(calls.some((c) => c.sql === "COMMIT")).toBe(false);
+      expect(calls.some((c) => /^\s*UPDATE/.test(c.sql) || /INSERT INTO audit_log/.test(c.sql))).toBe(false);
+      expect(mockApplyTimingFloor).toHaveBeenCalledTimes(1);
+      expect(mockEmitAuditEvent).not.toHaveBeenCalled();
+    });
+
+    it("a 600-character template description restores at current wording (template-side limit 800); 801 falls back to the team copy", async () => {
+      const ok = await run({
+        archived: [linked("a", "Pawns", 1, T1)],
+        template: [tplRow(T1, { first_session_description: "d".repeat(600) })],
+      });
+      expect(ok.res.json().restored[0]).toMatchObject({ wordingSource: "current_default" });
+      expect(updateOf(ok.calls).params[4]).toEqual(["d".repeat(600)]);
+      mockApplyTimingFloor.mockClear();
+      const over = await run({
+        archived: [linked("a", "Pawns", 1, T1)],
+        template: [tplRow(T1, { first_session_description: "d".repeat(801) })],
+      });
+      expect(over.res.json().restored[0]).toMatchObject({ wordingSource: "team_copy", changedFields: [] });
+    });
+
+    it("no template query when no archived default is linked", async () => {
+      const { calls } = await run({ archived: [{ id: "a", name: "Unlinked", display_order: 1 }] });
+      expect(calls.some((c) => /ANY\(\$1\)/.test(c.sql))).toBe(false);
+    });
+
+    // 6.1: seeded name, prompt and description text never reaches a log line or
+    // an emitted audit event on the success, skip and injected-rollback paths.
+    it("log and audit-event hygiene: no seeded topic text on success, skip or rollback", async () => {
+      const SEEDS = ["SEED-NAME", "SEED-PROMPT", "SEED-DESC", "SEED-OLD"];
+      const logged: unknown[] = [];
+      const buildLoggingApp = async () => {
+        const app = Fastify();
+        app.decorateRequest("session", null);
+        app.addHook("onRequest", async (request) => {
+          (request as unknown as Record<string, unknown>).session = { userId: "facilitator-1" };
+          const log = Object.create(request.log) as typeof request.log;
+          for (const level of ["trace", "debug", "info", "warn", "error", "fatal"] as const) {
+            (log as unknown as Record<string, unknown>)[level] = (...a: unknown[]) => logged.push(a);
+          }
+          request.log = log;
+        });
+        app.register(topicRoutes);
+        await app.ready();
+        return app;
+      };
+      const tplSeed = tplRow(T1, { name: "SEED-NAME", prompt: "SEED-PROMPT", first_session_description: "SEED-DESC" });
+      const archived = [linked("a", "SEED-OLD", 1, T1), linked("s", "SEED-OLD two", 2, T2)];
+      // success + skip (the second template collides with the first)
+      mockPassGates();
+      mockTx({ archived, template: [tplSeed, tplRow(T2, { name: "SEED-NAME" })] });
+      await (await buildLoggingApp()).inject({ method: "POST", url: URL });
+      // injected rollback
+      mockPassGates();
+      mockTx({ archived, template: new Error("boom") });
+      await (await buildLoggingApp()).inject({ method: "POST", url: URL });
+      const seen = JSON.stringify([logged, mockEmitAuditEvent.mock.calls]);
+      for (const seed of SEEDS) expect(seen).not.toContain(seed);
+    });
+
+    it("no opt-out: keepWording body, X-Keep-Wording header and an application_admin match the baseline", async () => {
+      const opts = (): TxOpts => ({ archived: [linked("a", "Pawns", 1, T1)], template: [tplRow(T1)] });
+      const baseline = (await run(opts())).res.json();
+      vi.resetAllMocks();
+      mockApplyTimingFloor.mockResolvedValue(undefined);
+      enforceTopicWriteRateLimit.mockImplementation(async () => "allowed");
+      expect((await run(opts(), { "content-type": "application/json" }, { keepWording: true })).res.json()).toEqual(baseline);
+      vi.resetAllMocks();
+      mockApplyTimingFloor.mockResolvedValue(undefined);
+      enforceTopicWriteRateLimit.mockImplementation(async () => "allowed");
+      expect((await run(opts(), { "x-keep-wording": "1" })).res.json()).toEqual(baseline);
+      vi.resetAllMocks();
+      mockApplyTimingFloor.mockResolvedValue(undefined);
+      enforceTopicWriteRateLimit.mockImplementation(async () => "allowed");
+      mockAuth("application_admin", false);
+      mockGates();
+      mockTx(opts());
+      const app = await buildApp();
+      expect((await app.inject({ method: "POST", url: URL })).json()).toEqual(baseline);
     });
   });
 });
