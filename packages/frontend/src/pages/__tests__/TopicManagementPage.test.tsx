@@ -75,6 +75,7 @@ const baseTopicsResponse: GetAllTopicsResponse = {
     {
       topicId: "topic-old",
       name: "Old Topic",
+      appliedName: "Old Topic",
       prompt: "An old prompt",
       voteType: "finger",
       isDefault: false,
@@ -509,6 +510,7 @@ describe("restore confirmation flow", () => {
         {
           topicId: "topic-old",
           name: "Old Topic",
+          appliedName: "Old Topic",
           prompt: "An old prompt",
           voteType: "finger",
           displayOrder: 2,

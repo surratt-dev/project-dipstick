@@ -34,6 +34,8 @@ export function archivedTopic(id: string, name: string, overrides: Partial<Archi
   return {
     topicId: id,
     name,
+    // #310 D18: required on archived entries; defaults to the row's own name.
+    appliedName: name,
     prompt: `Prompt for ${name}`,
     voteType: "finger",
     isDefault: true,

@@ -177,8 +177,8 @@ describe("a series of single restores limited part-way (#184 6.4)", () => {
     const fetchMock = installFetch({
       gets: [mockFetchResponse(base), mockFetchResponse(afterA), mockFetchResponse(afterB)],
       restores: [
-        mockFetchResponse({ topicId: "arch-a", name: "Alpha", status: "active", displayOrder: 3, restoredAt: "2026-10-01T00:00:00.000Z" }),
-        mockFetchResponse({ topicId: "arch-b", name: "Bravo", status: "active", displayOrder: 4, restoredAt: "2026-10-01T00:00:00.000Z" }),
+        mockFetchResponse({ topicId: "arch-a", name: "Alpha", status: "active", displayOrder: 3, restoredAt: "2026-10-01T00:00:00.000Z", changedFields: [] }),
+        mockFetchResponse({ topicId: "arch-b", name: "Bravo", status: "active", displayOrder: 4, restoredAt: "2026-10-01T00:00:00.000Z", changedFields: [] }),
         burst429({ "Retry-After": "290" }),
       ],
     });

@@ -185,7 +185,7 @@ describe.skipIf(!infraUp)("template_topic_id: copy path and link-based defaultTo
   // 3.4 and 4.2 Rename and archive keep the link; the read is by link
   // -------------------------------------------------------------------------
   describe("a template rename is invisible to a team that holds the default", () => {
-    it("rename, team rename, archive and restore keep the link and the same row id; the read does not change", async () => {
+    it("rename, team rename, archive and restore keep the link and the same row id; restore takes the template name (#310)", async () => {
       await loadTemplate();
       const owner = await h.fx.user("facilitator");
       const { teamId } = await createTeam(owner);
@@ -205,18 +205,19 @@ describe.skipIf(!infraUp)("template_topic_id: copy path and link-based defaultTo
       });
       expect((await read(teamId)).listed).toEqual([]);
 
-      // The team archives it: offered under the team's own name and row id, not the template's new name.
+      // The team archives it: offered under its own row id, and (#310 D13) under the
+      // template's CURRENT name, because that is the name a restore applies.
       const archive = await app.inject({ method: "DELETE", url: `/api/v1/teams/${teamId}/topics/${mine.id}` });
       expect(archive.statusCode).toBe(200);
-      expect((await read(teamId)).listed).toEqual([{ topicId: mine.id, name: "Our pulse", isArchived: true }]);
+      expect((await read(teamId)).listed).toEqual([{ topicId: mine.id, name: "Heartbeat", isArchived: true }]);
 
-      // Restore reactivates the same row, link unchanged.
+      // Restore reactivates the same row, link unchanged, and (#310) takes the template's wording.
       const restore = await app.inject({ method: "POST", url: `/api/v1/teams/${teamId}/topics/${mine.id}/restore` });
       expect(restore.statusCode).toBe(200);
       expect(restore.json().topicId).toBe(mine.id);
       expect((await rows(teamId)).find((x) => x.id === mine.id)).toMatchObject({
         status: "active",
-        name: "Our pulse",
+        name: "Heartbeat",
         template_topic_id: mine.template_topic_id,
       });
       expect((await read(teamId)).listed).toEqual([]);
@@ -244,7 +245,7 @@ describe.skipIf(!infraUp)("template_topic_id: copy path and link-based defaultTo
       expect(await snapshot()).toEqual(before);
     });
 
-    it("an archived linked default is offered under the team's name even after the template renamed it", async () => {
+    it("an archived linked default is offered under the template's current name after a rename (#310 D13)", async () => {
       await loadTemplate();
       const { teamId } = await emptyTeam();
       const archived = await h.fx.topic(teamId, { displayOrder: 1, status: "archived", name: "Pulse", templateTopicId: tpl[0]!.id });
@@ -252,7 +253,7 @@ describe.skipIf(!infraUp)("template_topic_id: copy path and link-based defaultTo
 
       const { listed } = await read(teamId);
 
-      expect(listed.find((d) => d.topicId === archived)).toEqual({ topicId: archived, name: "Pulse", isArchived: true });
+      expect(listed.find((d) => d.topicId === archived)).toEqual({ topicId: archived, name: "Heartbeat", isArchived: true });
       // Every other default is unlinked here, so offered under its template id and name.
       expect(listed).toHaveLength(tpl.length);
       expect(listed.find((d) => d.topicId === tpl[0]!.id)).toBeUndefined();

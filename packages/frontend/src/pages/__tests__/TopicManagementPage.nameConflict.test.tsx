@@ -112,7 +112,7 @@ describe("restore rejected with TOPIC_NAME_ACTIVE", () => {
       gets: [mockFetchResponse(withConflict()), mockFetchResponse(afterArchive), mockFetchResponse(afterRestore)],
       restores: [
         nameActiveConflict("codebase health", "topic-ch"),
-        mockFetchResponse({ topicId: "topic-old", name: "Codebase Health", status: "active", displayOrder: 2, restoredAt: "2026-10-01T00:00:00.000Z" }),
+        mockFetchResponse({ topicId: "topic-old", name: "Codebase Health", status: "active", displayOrder: 2, restoredAt: "2026-10-01T00:00:00.000Z", changedFields: [] }),
       ],
       removes: [mockFetchResponse({ topicId: "topic-ch", status: "archived", archivedAt: "2026-10-01T00:00:00.000Z" })],
     });
