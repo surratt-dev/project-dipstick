@@ -60,7 +60,7 @@ Ordering follows the architect's dependency order (tasks-review-architect.md). E
 ## 8. PR body
 
 - [ ] 8.1 PR body items: A1 confirmation (named person and date), blast radius of teams with archived defaults, the deploy-order note from 7.4, and the sign-off status of the screen strings and admin constants. These are enforced by the merge gate in section 10, not left as prose
-- [ ] 8.2 Follow-up issue note: mark wording changes on the trend dashboard (not built here)
+- [x] 8.2 Follow-up issue note: mark wording changes on the trend dashboard (not built here) — filed as #325
 
 ## 9. Spec validation
 
