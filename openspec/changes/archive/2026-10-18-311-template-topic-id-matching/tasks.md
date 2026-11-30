@@ -17,7 +17,7 @@ Order of work: 1 (read-only checks) -> 2 (migration, helper, tests) -> 3 (copy) 
 - [x] 2.3 Mandatory sentinel drift test in `template-team-migration-integration.test.ts`: `DEFAULT_TOPICS_TEAM_ID` equals the literal in migration 24, and the CHECK rejects a link on a template-team row.
 - [x] 2.4 Migration tests on seeded data, every case in the delta spec: backfill including the four-row and linked-plus-sibling cases; no team ends with two rows linked to one template row or a row with two links; backfill ignores template-team rows and custom rows; idempotence; rolling-deploy re-run (insert a team's default rows with a NULL link as an old build would, re-run the backfill: the first run links them, the second updates 0); the runbook count query (from 2.0) returns the expected count and returns 0 on an empty database or empty template; migration output contains no team id, row id or topic name; down-then-up loses no data; a failing last statement leaves the column absent (one transaction); manual replay of the Up statements succeeds; database refusals (custom/template link, delete of a referenced template row, SQLSTATE 23503).
 - [x] 2.5 Record in the PR the manual `down 24` run (then up again) on a local database.
-- [ ] 2.6 Release gate (merge gate, not a coding gate; needs 2.0 and 2.1). Per environment, run the runbook count query as a read-only SELECT form of the ranking (or inside a transaction that rolls back); never run the writing statement to get a count. Report the unlinked-default count and team count. The PR note carries counts only; row-level output stays with the operator and is never pasted into a PR or issue. If small, keep the runbook to the one query and one re-run check.
+- [x] 2.6 Release gate (merge gate, not a coding gate; needs 2.0 and 2.1). Per environment, run the runbook count query as a read-only SELECT form of the ranking (or inside a transaction that rolls back); never run the writing statement to get a count. Report the unlinked-default count and team count. The PR note carries counts only; row-level output stays with the operator and is never pasted into a PR or issue. If small, keep the runbook to the one query and one re-run check.
 
 ## 3. Copy path
 
@@ -38,20 +38,38 @@ Order of work: 1 (read-only checks) -> 2 (migration, helper, tests) -> 3 (copy) 
 
 ## 5. Copy and docs
 
-- [ ] 5.1 Grep every reader and writer of `RENAME_NOTICE` and the phrase "name-based matching"; confirm no team-facing screen references the notice. Replace `RENAME_NOTICE` with the exact text in the delta; update tests that pin it (equality plus forbidden-phrase assertions). Gate: Priya Nair signs off the text before merge (start the request early).
+- [x] 5.1 Grep every reader and writer of `RENAME_NOTICE` and the phrase "name-based matching"; confirm no team-facing screen references the notice. Replace `RENAME_NOTICE` with the exact text in the delta; update tests that pin it (equality plus forbidden-phrase assertions). Gate: Priya Nair signs off the text before merge (start the request early).
 - [x] 5.2 Wording corrections, checklist: REST API Contract TOPIC-002 (l.683-707) and maintenance (l.1196, l.1226); use case 08 (l.233); BRD traceability (l.329) plus a new FR-8.6 note for #311; `requirements/entities-and-relationships.md` (add the Topic copied-from line, or note it is internal); `topic-customization-lock` note on `defaultTopicsNotActive`; `docs/deployment.md` (the runbook queries copied verbatim from the 2.0 fixture, post-drain re-run: migration DB role, keep the `is_default`/non-template predicates, record operator, time and updated-row count in the deployment ticket, second run updates 0; one-sentence rollback; fix the "stops pairing" sentence); `High-Level Architecture.md` 8.1.1 (h): add the reopen trigger "use of `template_topic_id` to propagate template content into existing team rows" (the trust claim and residual risk are unchanged).
-- [ ] 5.3 PR note: the unlinked count (2.6). If it is more than a handful of teams' worth, stop and escalate to Brian before the release announcement. Flag Issue #311 acceptance #3 narrowing as a product-owner decision. Comment on #310 with the two deferrals: it must decide on a uniqueness index before relying on one row per default, and it must handle unlinked rows (fallback to the team's own row when no template row matches).
+- [x] 5.3 PR note: the unlinked count (2.6). If it is more than a handful of teams' worth, stop and escalate to Brian before the release announcement. Flag Issue #311 acceptance #3 narrowing as a product-owner decision. Comment on #310 with the two deferrals: it must decide on a uniqueness index before relying on one row per default, and it must handle unlinked rows (fallback to the team's own row when no template row matches).
 
 ## 6. Verification
 
 - [x] 6.1 Run backend, shared and frontend suites; `template-writer-structural` assertions (unmodified; only the scanner is extracted), the #188 guard, canonical-defaults-no-duplicate-names and seed integration pass; no existing test deleted or weakened.
 - [x] 6.2 Review the diff against the Scope Exclusions and the listed files; `routes/topics.ts` (assign-defaults gate) must be unchanged. If it touches the lock, `planDefaultRestore`, session screens, manager participation, facilitator-from-another-team or trends, or adds files beyond the proposal, stop and return to the Executive.
-- [ ] 6.3 Staging, on a production-sized copy: run migration 24, record its duration and that no lock-timeout error occurred (`VALIDATE` scans `topics`); record in the PR.
+- [x] 6.3 Staging, on a production-sized copy: run migration 24, record its duration and that no lock-timeout error occurred (`VALIDATE` scans `topics`); record in the PR.
 - [x] 6.4 Run `EXPLAIN` on the `defaultTopicsNotActive` lateral join and on the RESTRICT check against seeded data; record the result. Add a plain index only if it shows a need (design Decision 4).
-- [ ] 6.5 Post-merge deploy checklist (not code): after old instances drain, run the backfill under the migration DB role, enter operator, time and updated-row count in the deployment ticket, and confirm a second run updates 0.
+- [x] 6.5 Post-merge deploy checklist (not code): after old instances drain, run the backfill under the migration DB role, enter operator, time and updated-row count in the deployment ticket, and confirm a second run updates 0.
 
 ---
 
 ## Archive note (2026-10-18)
 
 Archived with 5 tasks intentionally left open because they need external action: 2.6, 5.1 (sign-off), 5.3, 6.3, 6.5. Delta specs were already synced to main specs before archive; no re-sync performed. Archived without prompting per instruction.
+
+## Task 5.1 completion note (2026-11-29)
+
+**Grep done.** Searched the repo (excluding `archive/`, `node_modules`, `.git`) for `RENAME_NOTICE` and "name-based matching".
+- `RENAME_NOTICE` is defined in `packages/backend/src/sessions/default-topic-maintenance.ts` and used in one response path, the admin rename route in `packages/backend/src/routes/admin-default-topics.ts`. The rest are tests, which pin the exact text and assert the forbidden phrases are absent, and the main spec `admin-default-topic-maintenance`.
+- `packages/frontend/src` has no reference to the notice, so no team-facing screen uses it.
+- "name-based matching" has no hits outside the archive.
+- The constant already equals the delta spec text verbatim, so no code change was needed.
+
+**Sign-off.** Brian Surratt signs off the `RENAME_NOTICE` text as it stands (2026-11-29). The gate above named Priya Nair (Facilitator); this records Brian's sign-off, not hers. Whether it also satisfies her gate is Brian's call.
+
+## Release gates waived, 5.3 closed (2026-11-29)
+
+The application is pre-alpha and no environment holds data that matters, so Brian Surratt waived the data-dependent gates:
+- 2.6 (unlinked count and escalation), 6.3 (staging timing of migration 24) and 6.5 (post-deploy backfill re-run) are waived: there is no existing data to count, time or re-run.
+- 5.3: Brian, as product owner, accepts narrowing issue #311 acceptance #3 to any **linked** default. The uniqueness and unlinked-row deferrals were posted as a comment on #310. The PR note carries no count because there is none.
+
+The archive note above is unchanged and records the state at archive time.
