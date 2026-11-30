@@ -225,5 +225,6 @@ dist
 
 ### Project-specific ###
 *.js.map
+.idea/
 
 # End of https://www.toptal.com/developers/gitignore/api/node,react,macos,visualstudiocode,jetbrains
