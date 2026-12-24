@@ -217,9 +217,9 @@ describe("5.4 submit and double activation", () => {
 
 describe("5.5 result rendering", () => {
   const restored = [
-    { topicId: "d-1", name: "Code Quality", displayOrder: 2 },
-    { topicId: "d-2", name: "Pipeline", displayOrder: 3 },
-    { topicId: "d-3", name: "Delivery", displayOrder: 4 },
+    { topicId: "d-1", name: "Code Quality", displayOrder: 2, changedFields: [] },
+    { topicId: "d-2", name: "Pipeline", displayOrder: 3, changedFields: [] },
+    { topicId: "d-3", name: "Delivery", displayOrder: 4, changedFields: [] },
   ];
 
   it("restored only: the count line, names with positions, a refetch, dialog closed", async () => {
@@ -376,7 +376,7 @@ describe("5.7 empty state", () => {
   it("the empty-state control opens the same dialog and restores", async () => {
     const fetchMock = installFetch({
       gets: [mockFetchResponse(emptyRestorable()), mockFetchResponse(afterRestore())],
-      bulkRestores: [mockFetchResponse({ restored: [{ topicId: "d-1", name: "Code Quality", displayOrder: 1 }, { topicId: "d-2", name: "Pipeline", displayOrder: 2 }], skipped: [] })],
+      bulkRestores: [mockFetchResponse({ restored: [{ topicId: "d-1", name: "Code Quality", displayOrder: 1, changedFields: [] }, { topicId: "d-2", name: "Pipeline", displayOrder: 2, changedFields: [] }], skipped: [] })],
     });
     await renderPage();
     fireEvent.click(screen.getByTestId("empty-state-bulk-restore"));

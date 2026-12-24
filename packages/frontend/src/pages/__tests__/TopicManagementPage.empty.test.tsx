@@ -261,7 +261,7 @@ describe("empty-state actions", () => {
         ),
       ],
       restores: [
-        mockFetchResponse({ topicId: "arch-1", name: "Deployment", status: "active", displayOrder: 1, restoredAt: "2026-10-01T00:00:00.000Z" }),
+        mockFetchResponse({ topicId: "arch-1", name: "Deployment", status: "active", displayOrder: 1, restoredAt: "2026-10-01T00:00:00.000Z", changedFields: [] }),
       ],
     });
     await renderPage();

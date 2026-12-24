@@ -40,11 +40,15 @@ export * from "./default-topic-validation.js";
 // ---------------------------------------------------------------------------
 
 /** The scope statement every write response carries, verbatim. */
-export const SCOPE_STATEMENT = "Applies to teams created from now on. Existing teams keep their current topics.";
+export const SCOPE_STATEMENT =
+  "Applies to teams created from now on. Existing teams keep their active topics as they are; an existing team that restores this topic from its archive gets this wording.";
 
-/** The rename notice, verbatim (#311 spec; wording changes only with Facilitator sign-off). */
+/**
+ * The rename notice, verbatim (#311 spec; wording changes only with Facilitator
+ * sign-off). #310 D21: text is PROVISIONAL until the merge gate (tasks 10.3).
+ */
 export const RENAME_NOTICE =
-  "Renamed. Existing teams keep their own copy of this topic under its current name. The rename does not change any team's topics. Teams that never had this topic will see the new name.";
+  "Renamed. Teams that already have this topic keep it under its current name until they restore it from their archive; then it takes this name. Teams that never had this topic will see the new name.";
 
 const LOCK_TIMEOUT = "3s";
 const STATEMENT_TIMEOUT = "10s";

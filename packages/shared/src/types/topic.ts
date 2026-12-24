@@ -170,6 +170,11 @@ export interface GetAllTopicsResponse {
     prompt: string;
     voteType: VoteType;
     isDefault: boolean;
+    // restore-default-topics-current-template D18: the name a restore would
+    // apply: the template's current name for an is_default row linked to an
+    // ACTIVE, valid template topic, otherwise the row's own name. Required so
+    // the client needs no `??`. Feed this (not `name`) to planDefaultRestore.
+    appliedName: string;
     // bulk-restore-default-topics D19: the row's stored display_order (a
     // best-effort, possibly stale or tied sort key, never a slot to return to).
     displayOrder: number;
@@ -219,12 +224,22 @@ export interface ArchiveTopicConfirmationRequired {
 // TOPIC-005 — POST /api/v1/teams/:teamId/topics/:topicId/restore
 // (re-add-removed-topic, design.md Decision 1/3/4).
 // ---------------------------------------------------------------------------
+// restore-default-topics-current-template (#310) D2: which fields a restore
+// changed, and where the applied wording came from. Names only, never text.
+export type RestoreChangedField = "name" | "prompt" | "firstSessionDescription";
+export type RestoreWordingSource = "current_default" | "team_copy";
+
 export interface RestoreTopicResponse {
   topicId: string;
   name: string;
   status: "active";
   displayOrder: number;
   restoredAt: string;
+  // Always present (`[]` when nothing changed), so consumers need no `?? []`.
+  changedFields: RestoreChangedField[];
+  // Present only when the restored topic is_default; ABSENT for a custom
+  // topic. Consumers treat absent as "no line".
+  wordingSource?: RestoreWordingSource;
 }
 
 // ---------------------------------------------------------------------------
@@ -341,6 +356,18 @@ export function findActiveNameConflict(
   return best === null ? null : { id: best.id, name: best.name };
 }
 
+/**
+ * restore-default-topics-current-template (#310) D6: the contract message of a
+ * single restore's 409 TOPIC_NAME_ACTIVE when the restore would RENAME the
+ * topic (applied template name differs from the clicked row's name). One
+ * definition for the server (the response message) and the Topic Management
+ * screen (its client-owned text embeds this sentence), so they cannot drift.
+ * Response-only: never logged or audited.
+ */
+export function restoreRenamedNameActiveMessage(appliedName: string, clickedName: string): string {
+  return `"${appliedName}" (restoring "${clickedName}") is already in use by an active topic. Archive that topic first, or leave this one archived.`;
+}
+
 export const TOPIC_NAME_ACTIVE_CODE = "TOPIC_NAME_ACTIVE";
 export const TOPIC_CUSTOMIZATION_LOCKED_CODE = "TOPIC_CUSTOMIZATION_LOCKED";
 
@@ -429,6 +456,14 @@ export function planDefaultRestore(
 export type BulkRestoreSkipReason = "NAME_ACTIVE" | (string & {});
 
 export interface RestoreDefaultsResponse {
-  restored: Array<{ topicId: string; name: string; displayOrder: number }>;
+  // changedFields is always present; wordingSource only for is_default rows
+  // (absent for a custom topic). Skipped entries carry neither.
+  restored: Array<{
+    topicId: string;
+    name: string;
+    displayOrder: number;
+    changedFields: RestoreChangedField[];
+    wordingSource?: RestoreWordingSource;
+  }>;
   skipped: Array<{ topicId: string; name: string; reason: BulkRestoreSkipReason }>;
 }

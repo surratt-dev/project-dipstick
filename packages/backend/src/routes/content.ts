@@ -30,6 +30,7 @@ import type {
 } from "@dipstick/shared";
 import { normalizeTopicNameForMatch } from "@dipstick/shared";
 import { DEFAULT_TOPICS_TEAM_ID, canonicalDefaultsWhere } from "../sessions/default-topics.js";
+import { resolveRestoreWording } from "../sessions/restore-wording.js";
 import { isTemplateTeam } from "../teams/template-team-guard.js";
 import { buildErrorEnvelope, teamNotFoundEnvelope } from "./error-envelope.js";
 import { isCanonicalUuid } from "./uuid.js";
@@ -943,6 +944,8 @@ export async function contentRoutes(app: FastifyInstance): Promise<void> {
       prompt: string;
       vote_type: string;
       is_default: boolean;
+      first_session_description: string | null;
+      template_topic_id: string | null;
       display_order: number;
       archived_at: Date;
       archived_by: string | null;
@@ -956,6 +959,7 @@ export async function contentRoutes(app: FastifyInstance): Promise<void> {
       annotation_updated_by_display_name: string | null;
     }>(
       `SELECT t.id, t.name, t.prompt, t.vote_type, t.is_default, t.display_order, t.archived_at,
+              t.first_session_description, t.template_topic_id,
               t.archived_by, archived_by_user.display_name AS archived_by_display_name,
               t.restored_at, t.restored_by, restored_by_user.display_name AS restored_by_display_name,
               t.team_annotation, t.annotation_updated_at, t.annotation_updated_by,
@@ -969,6 +973,16 @@ export async function contentRoutes(app: FastifyInstance): Promise<void> {
       [teamId],
     );
 
+    // #310 D18: the name a restore would apply to each archived row. Calls the
+    // SAME classifier and template read restore uses (resolveRestoreWording), so
+    // the preview and the server plan cannot drift. Read-only, constant
+    // sentinel scope, explicit columns, outside any lock; no query at all unless
+    // an archived linked default exists. Errors propagate (no silent fallback).
+    // Only the applied NAME leaves this function: no other template text.
+    const appliedNameById = new Map(
+      (await resolveRestoreWording(db, archivedResult.rows)).map((w) => [w.id, w.appliedName]),
+    );
+
     // One row per canonical default (#200 D3a), matched to the team's row by the
     // durable link topics.template_topic_id (#311), never by name: a template
     // rename or a same-named custom topic cannot change the match. The lateral
@@ -980,14 +994,13 @@ export async function contentRoutes(app: FastifyInstance): Promise<void> {
       default_topic_id: string;
       default_topic_name: string;
       team_topic_id: string | null;
-      team_topic_name: string | null;
       team_topic_status: string | null;
     }>(
       `SELECT dt.id AS default_topic_id, dt.name AS default_topic_name,
-              t.id AS team_topic_id, t.name AS team_topic_name, t.status AS team_topic_status
+              t.id AS team_topic_id, t.status AS team_topic_status
        FROM topics dt
        LEFT JOIN LATERAL (
-         SELECT id, name, status FROM topics
+         SELECT id, status FROM topics
          WHERE team_id = $1 AND template_topic_id = dt.id
          ORDER BY (status = 'active') DESC, id
          LIMIT 1
@@ -1013,7 +1026,9 @@ export async function contentRoutes(app: FastifyInstance): Promise<void> {
       .filter((row) => row.team_topic_status !== "active")
       .map((row) => ({
         topicId: row.team_topic_id ?? row.default_topic_id,
-        name: row.team_topic_id !== null ? (row.team_topic_name ?? row.default_topic_name) : row.default_topic_name,
+        // #310 D13: always the TEMPLATE's current name (the name a restore
+        // applies), for linked and unlinked entries alike; topicId is unchanged.
+        name: row.default_topic_name,
         isArchived: row.team_topic_status === "archived",
       }))
       .filter((entry) => {
@@ -1078,6 +1093,7 @@ export async function contentRoutes(app: FastifyInstance): Promise<void> {
         prompt: row.prompt,
         voteType: row.vote_type as GetAllTopicsResponse["archived"][number]["voteType"],
         isDefault: row.is_default,
+        appliedName: appliedNameById.get(row.id) ?? row.name,
         displayOrder: row.display_order,
         archivedAt: row.archived_at.toISOString(),
         archivedBy:

@@ -42,3 +42,27 @@ export const bulkResultLine = (actual: number, previewed: number) =>
     : actual === 1
       ? "Restored 1 topic. It is at the end of your list."
       : `Restored ${actual} topics. They are at the end of your list.`;
+
+// ---------------------------------------------------------------------------
+// restore-default-topics-current-template (#310): the two wording lines shown
+// beside a restored topic, only when they apply. PROVISIONAL: final only with
+// Facilitator sign-off (tasks 10.3), which reviews THESE two constants. One
+// line for "current wording", one shared by retired, missing and unlinked
+// defaults. No icon, no emphasis, no "reset"/"canonical"/"trend"/"history lost".
+// ---------------------------------------------------------------------------
+export const RESTORE_CURRENT_WORDING_LINE = "Restored with the current default wording.";
+export const RESTORE_TEAM_COPY_LINE = "Restored your team's copy; it is not part of the current default set.";
+
+/**
+ * The line for one restored topic, from the response; null when none applies:
+ * nothing when changedFields is empty and the source is current_default or
+ * absent (a custom topic).
+ */
+export function restoreWordingLine(restored: {
+  changedFields: readonly string[];
+  wordingSource?: "current_default" | "team_copy";
+}): string | null {
+  if (restored.wordingSource === "team_copy") return RESTORE_TEAM_COPY_LINE;
+  if (restored.changedFields.length > 0) return RESTORE_CURRENT_WORDING_LINE;
+  return null;
+}

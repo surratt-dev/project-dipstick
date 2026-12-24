@@ -963,6 +963,7 @@ type Topic002Route =
   | "membership"
   | "role_set"
   | "team_name"
+  | "template"
   | "active"
   | "archived"
   | "defaults"
@@ -978,6 +979,7 @@ const TOPIC_002_ROUTES: Array<[Topic002Route, RegExp]> = [
   ["role_set", /SELECT roles::text\[\] AS roles FROM users WHERE id/],
   ["team_name", /SELECT name FROM teams WHERE id/],
   ["defaults", /FROM topics dt/],
+  ["template", /first_session_description FROM topics WHERE id = ANY\(\$1\)/],
   ["active", /FROM topics t[\s\S]*t\.status = 'active'/],
   ["archived", /FROM topics t[\s\S]*t\.status = 'archived'/],
   ["lock", /COUNT\(\*\) AS count FROM sessions/],
@@ -992,6 +994,8 @@ interface Topic002Fixture {
   active?: Array<Record<string, unknown>>;
   archived?: Array<Record<string, unknown>>;
   defaults?: Array<Record<string, unknown>>;
+  /** #310: rows the template-wording SELECT returns (for TOPIC-002 appliedName). */
+  templates?: Array<Record<string, unknown>>;
   completedSessions?: string;
   /** readActiveMembershipRole's row; null = no active membership. */
   membershipRole?: string | null;
@@ -1026,6 +1030,7 @@ function routeTopic002(fixture: Topic002Fixture = {}) {
     active: [] as Array<Record<string, unknown>>,
     archived: [] as Array<Record<string, unknown>>,
     defaults: [] as Array<Record<string, unknown>>,
+    templates: [] as Array<Record<string, unknown>>,
     completedSessions: "1",
     membershipRole: null as string | null,
     roles: ["application_admin"] as string[] | null,
@@ -1054,6 +1059,8 @@ function routeTopic002(fixture: Topic002Fixture = {}) {
         return { rows: f.archived };
       case "defaults":
         return { rows: f.defaults };
+      case "template":
+        return { rows: f.templates };
       case "lock":
         return { rows: [{ count: f.completedSessions }] };
       case "audit_insert":
@@ -3012,7 +3019,6 @@ describe("GET /api/v1/teams/:teamId/topics/all -- defaultTopicsNotActive by link
     default_topic_id: "tpl-1",
     default_topic_name: "Heartbeat",
     team_topic_id: null,
-    team_topic_name: null,
     team_topic_status: null,
     ...over,
   });
@@ -3024,24 +3030,25 @@ describe("GET /api/v1/teams/:teamId/topics/all -- defaultTopicsNotActive by link
     return res.json().defaultTopicsNotActive as Array<{ topicId: string; name: string; isArchived: boolean }>;
   }
 
-  it("joins on the link, not the name, and selects the team row's name", async () => {
+  it("joins on the link, not the name, and no longer selects the team row's name (#310 D13)", async () => {
     await read({ defaults: [] });
     const sql = String(sqlCallsMatching(/FROM topics dt/)[0]![0]);
     expect(sql).toMatch(/template_topic_id = dt\.id/);
     expect(sql).not.toMatch(/name = dt\.name/);
+    expect(sql).not.toMatch(/team_topic_name/);
     expect(sql).toMatch(/ORDER BY \(status = 'active'\) DESC, id\s+LIMIT 1/);
   });
 
-  it("an archived linked default is offered under the team's own name and row id", async () => {
+  it("an archived linked default is offered under the TEMPLATE's name and the team row's id (#310 D13)", async () => {
     const out = await read({
-      defaults: [defaultRow({ team_topic_id: "team-row", team_topic_name: "Pulse", team_topic_status: "archived" })],
+      defaults: [defaultRow({ team_topic_id: "team-row", team_topic_status: "archived" })],
     });
-    expect(out).toEqual([{ topicId: "team-row", name: "Pulse", isArchived: true }]);
+    expect(out).toEqual([{ topicId: "team-row", name: "Heartbeat", isArchived: true }]);
   });
 
   it("an active linked default is omitted even when the team renamed it", async () => {
     const out = await read({
-      defaults: [defaultRow({ team_topic_id: "team-row", team_topic_name: "Our pulse", team_topic_status: "active" })],
+      defaults: [defaultRow({ team_topic_id: "team-row", team_topic_status: "active" })],
       active: [activeRow("team-row", "Our pulse")],
     });
     expect(out).toEqual([]);
@@ -3062,20 +3069,142 @@ describe("GET /api/v1/teams/:teamId/topics/all -- defaultTopicsNotActive by link
     expect(out).toHaveLength(1);
   });
 
-  it("suppresses an archived linked entry when another active row holds its name", async () => {
+  it("suppresses an archived linked entry when another active row holds the TEMPLATE name it would restore under", async () => {
     const out = await read({
-      defaults: [defaultRow({ team_topic_id: "team-row", team_topic_name: "Pulse", team_topic_status: "archived" })],
-      active: [activeRow("other", "pulse")],
+      defaults: [defaultRow({ team_topic_id: "team-row", team_topic_status: "archived" })],
+      active: [activeRow("other", "heartbeat")],
     });
     expect(out).toEqual([]);
   });
 
+  it("an active row holding the team copy's OLD name no longer suppresses (the name that would be applied is the template's)", async () => {
+    const out = await read({
+      defaults: [defaultRow({ team_topic_id: "team-row", team_topic_status: "archived" })],
+      active: [activeRow("other", "Pulse")],
+    });
+    expect(out).toEqual([{ topicId: "team-row", name: "Heartbeat", isArchived: true }]);
+  });
+
   it("never exposes templateTopicId or the team row's raw columns", async () => {
     routeTopic002({
-      defaults: [defaultRow({ team_topic_id: "team-row", team_topic_name: "Pulse", team_topic_status: "archived" })],
+      defaults: [defaultRow({ team_topic_id: "team-row", team_topic_status: "archived" })],
     });
     const app = await buildApp();
     const res = await app.inject({ method: "GET", url: TOPIC_002_URL });
     expect(res.body).not.toMatch(/template_?topic_?id/i);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #310 D18 / task 4.2: TOPIC-002 archived entries carry appliedName, computed
+// by the same classifier and template read restore uses.
+// ---------------------------------------------------------------------------
+describe("GET /api/v1/teams/:teamId/topics/all -- archived appliedName (#310)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockDbQuery.mockReset();
+    unroutedSql = [];
+  });
+  afterEach(() => expect(unroutedSql).toEqual([]));
+
+  const T1 = "00000000-0000-4000-8000-0000000000a1";
+  const archivedRow = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+    id,
+    name,
+    prompt: "team prompt",
+    vote_type: "finger",
+    is_default: true,
+    first_session_description: null,
+    template_topic_id: T1,
+    display_order: 1,
+    archived_at: new Date("2026-09-29T12:00:00.000Z"),
+    archived_by: null,
+    archived_by_display_name: null,
+    restored_at: null,
+    restored_by: null,
+    restored_by_display_name: null,
+    team_annotation: null,
+    annotation_updated_at: null,
+    annotation_updated_by: null,
+    annotation_updated_by_display_name: null,
+    ...over,
+  });
+  const tpl = (over: Record<string, unknown> = {}) => ({
+    id: T1,
+    name: "Delivery",
+    prompt: "tpl prompt",
+    first_session_description: null,
+    ...over,
+  });
+  async function archivedOf(fixture: Parameters<typeof routeTopic002>[0]) {
+    routeTopic002(fixture);
+    const app = await buildApp();
+    const res = await app.inject({ method: "GET", url: TOPIC_002_URL });
+    expect(res.statusCode).toBe(200);
+    return res.json().archived as Array<{ topicId: string; name: string; appliedName: string }>;
+  }
+
+  it("a renamed template: name stays the team's, appliedName is the template's", async () => {
+    const out = await archivedOf({ archived: [archivedRow("a", "Pawns")], templates: [tpl()] });
+    expect(out[0]).toMatchObject({ topicId: "a", name: "Pawns", appliedName: "Delivery" });
+  });
+
+  it("custom, unlinked, retired, foreign-linked and anomalous rows: appliedName equals the row's own name", async () => {
+    const out = await archivedOf({
+      archived: [
+        archivedRow("custom", "Custom", { is_default: false, template_topic_id: null }),
+        archivedRow("unlinked", "Unlinked", { template_topic_id: null }),
+        archivedRow("retired", "Retired", { template_topic_id: "00000000-0000-4000-8000-0000000000b1" }),
+        archivedRow("foreign", "Foreign", { template_topic_id: "99999999-0000-4000-8000-000000000009" }),
+        archivedRow("anomalous", "Anomalous"),
+      ],
+      // The sentinel-scoped read returns only the (anomalous) template a1; the others are absent.
+      templates: [tpl({ name: "   " })],
+    });
+    expect(Object.fromEntries(out.map((r) => [r.topicId, r.appliedName]))).toEqual({
+      custom: "Custom",
+      unlinked: "Unlinked",
+      retired: "Retired",
+      foreign: "Foreign",
+      anomalous: "Anomalous",
+    });
+  });
+
+  it("issues the template query only when an archived linked default exists, once, outside any lock", async () => {
+    await archivedOf({ archived: [archivedRow("c", "Custom", { is_default: false, template_topic_id: null })] });
+    expect(sqlCallsMatching(/ANY\(\$1\)/)).toHaveLength(0);
+
+    mockDbQuery.mockReset();
+    await archivedOf({ archived: [archivedRow("a", "Pawns"), archivedRow("b", "Pawns 2")], templates: [tpl()] });
+    const calls = sqlCallsMatching(/ANY\(\$1\)/);
+    expect(calls).toHaveLength(1);
+    expect(String(calls[0]![0])).not.toMatch(/FOR SHARE|advisory/i);
+    expect(calls[0]![1]).toEqual([[T1], DEFAULT_TOPICS_TEAM_ID]);
+  });
+
+  it("parity: appliedName equals the name restore would apply (same classifier)", async () => {
+    const { classifyRestoreRows } = await import("../../sessions/restore-wording.js");
+    const row = archivedRow("a", "Pawns");
+    const applied = classifyRestoreRows([row], [tpl()])[0]!.appliedName;
+    const out = await archivedOf({ archived: [row], templates: [tpl()] });
+    expect(out[0]!.appliedName).toBe(applied);
+  });
+
+  it("exposes no template text beyond the name (no prompt or description leaks)", async () => {
+    routeTopic002({ archived: [archivedRow("a", "Pawns")], templates: [tpl({ prompt: "SECRET-TPL-PROMPT", first_session_description: "SECRET-TPL-DESC" })] });
+    const app = await buildApp();
+    const res = await app.inject({ method: "GET", url: TOPIC_002_URL });
+    expect(res.body).not.toContain("SECRET-TPL");
+  });
+
+  it("a template read error fails the read (no silent fallback)", async () => {
+    routeTopic002({
+      archived: [archivedRow("a", "Pawns")],
+      templates: [tpl()],
+      reject: [{ match: /first_session_description FROM topics WHERE id = ANY/, error: new Error("tpl down") }],
+    });
+    const app = await buildApp();
+    const res = await app.inject({ method: "GET", url: TOPIC_002_URL });
+    expect(res.statusCode).toBeGreaterThanOrEqual(500);
   });
 });

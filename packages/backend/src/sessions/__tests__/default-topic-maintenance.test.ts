@@ -205,10 +205,19 @@ describe("constants", () => {
     expect(RENAME_NOTICE).toMatch(/^Renamed\./);
   });
 
+  // #310 D21: the statement must say restore propagates, and must not claim
+  // existing teams are unaffected.
+  it("SCOPE_STATEMENT equals the exact pinned text and mentions restore", () => {
+    expect(SCOPE_STATEMENT).toBe(
+      "Applies to teams created from now on. Existing teams keep their active topics as they are; an existing team that restores this topic from its archive gets this wording.",
+    );
+    expect(SCOPE_STATEMENT.toLowerCase()).toContain("restores");
+  });
+
   // #311: the pinned text, plus the phrases that described the old name-based pairing.
   it("RENAME_NOTICE equals the exact pinned text and contains none of the forbidden phrases", () => {
     expect(RENAME_NOTICE).toBe(
-      "Renamed. Existing teams keep their own copy of this topic under its current name. The rename does not change any team's topics. Teams that never had this topic will see the new name.",
+      "Renamed. Teams that already have this topic keep it under its current name until they restore it from their archive; then it takes this name. Teams that never had this topic will see the new name.",
     );
     for (const phrase of ["stop matching", "name-based", "no longer", "match", "pair"]) {
       expect(RENAME_NOTICE.toLowerCase(), phrase).not.toContain(phrase);

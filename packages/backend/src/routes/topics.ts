@@ -23,6 +23,15 @@ import {
   DefaultTopicsUnavailableError,
   copyCanonicalDefaults,
 } from "../sessions/default-topics.js";
+import {
+  isValidTopicName,
+  isValidTopicPrompt,
+  isValidTopicDescription,
+  TOPIC_NAME_MESSAGE,
+  TOPIC_PROMPT_MESSAGE,
+  TOPIC_DESCRIPTION_MESSAGE,
+} from "../sessions/topic-field-validation.js";
+import { failMissingWording, getClassifiedOrThrow, resolveRestoreWording } from "../sessions/restore-wording.js";
 import { isApplicationAdmin } from "../auth/role-map.js";
 import { ASSIGN_DEFAULTS_ENDPOINT, recordDenial, recordFailure } from "../auth/assign-defaults-audit.js";
 import type {
@@ -38,7 +47,7 @@ import type {
   RestoreDefaultsResponse,
   VoteType,
 } from "@dipstick/shared";
-import { findActiveNameConflict } from "@dipstick/shared";
+import { findActiveNameConflict, restoreRenamedNameActiveMessage } from "@dipstick/shared";
 import { MAX_ANNOTATION_LENGTH, normalizeAnnotation, planDefaultRestore } from "@dipstick/shared";
 
 // ---------------------------------------------------------------------------
@@ -403,25 +412,19 @@ type ValidationResult =
   | { valid: false; field: keyof AddCustomTopicRequest; message: string };
 
 function validateAddCustomTopicBody(body: AddCustomTopicRequestBody): ValidationResult {
+  // The name/prompt/description limits live in sessions/topic-field-validation
+  // (shared with the restore classifier); messages are unchanged.
   const rawName = body.name;
-  const trimmedName = typeof rawName === "string" ? rawName.trim() : "";
-  if (typeof rawName !== "string" || trimmedName.length === 0 || trimmedName.length > 100) {
-    return {
-      valid: false,
-      field: "name",
-      message: "name is required, must be non-empty after trimming, and at most 100 characters.",
-    };
+  if (!isValidTopicName(rawName)) {
+    return { valid: false, field: "name", message: TOPIC_NAME_MESSAGE };
   }
+  const trimmedName = (rawName as string).trim();
 
   const rawPrompt = body.prompt;
-  const trimmedPrompt = typeof rawPrompt === "string" ? rawPrompt.trim() : "";
-  if (typeof rawPrompt !== "string" || trimmedPrompt.length === 0 || trimmedPrompt.length > 500) {
-    return {
-      valid: false,
-      field: "prompt",
-      message: "prompt is required, must be non-empty after trimming, and at most 500 characters.",
-    };
+  if (!isValidTopicPrompt(rawPrompt)) {
+    return { valid: false, field: "prompt", message: TOPIC_PROMPT_MESSAGE };
   }
+  const trimmedPrompt = (rawPrompt as string).trim();
 
   const rawVoteType = body.voteType;
   if (
@@ -437,14 +440,10 @@ function validateAddCustomTopicBody(body: AddCustomTopicRequestBody): Validation
 
   let firstSessionDescription: string | null = null;
   if (body.firstSessionDescription !== undefined && body.firstSessionDescription !== null) {
-    if (typeof body.firstSessionDescription !== "string" || body.firstSessionDescription.length > 500) {
-      return {
-        valid: false,
-        field: "firstSessionDescription",
-        message: "firstSessionDescription must be a string of at most 500 characters.",
-      };
+    if (!isValidTopicDescription(body.firstSessionDescription)) {
+      return { valid: false, field: "firstSessionDescription", message: TOPIC_DESCRIPTION_MESSAGE };
     }
-    firstSessionDescription = body.firstSessionDescription;
+    firstSessionDescription = body.firstSessionDescription as string;
   }
 
   return {
@@ -978,12 +977,22 @@ async function checkAssignDefaultsAuthorization(
 // carries a topic name.
 const TOPIC_NAME_ACTIVE_MESSAGE = "An active topic with this name already exists.";
 
-function sendTopicNameActive(reply: FastifyReply, conflict: { id: string; name: string }): FastifyReply {
+// #310 D6: when a restore would RENAME the topic (applied template name differs
+// from the clicked row's name) the message is the shared contract text
+// (restoreRenamedNameActiveMessage). Response-only: never logged or audited.
+// When the two names are equal (a custom or unlinked topic, or an unrenamed
+// default) the unchanged message above is used.
+
+function sendTopicNameActive(
+  reply: FastifyReply,
+  conflict: { id: string; name: string },
+  message: string = TOPIC_NAME_ACTIVE_MESSAGE,
+): FastifyReply {
   return reply
     .code(409)
     .header("Cache-Control", "no-store")
     .send(
-      buildErrorEnvelope("precondition_failed", TOPIC_NAME_ACTIVE_MESSAGE, "TOPIC_NAME_ACTIVE", undefined, {
+      buildErrorEnvelope("precondition_failed", message, "TOPIC_NAME_ACTIVE", undefined, {
         conflictingTopicId: conflict.id,
         conflictingName: conflict.name,
       }),
@@ -1679,13 +1688,23 @@ export async function topicRoutes(app: FastifyInstance): Promise<void> {
       await client.query("BEGIN");
       await lockTeamTopics(client, teamId);
 
-      // #299 D3: re-read the target inside the lock (name is immutable for
-      // team topics, status is not). Row missing (unreachable today: topics
-      // are never hard-deleted and the pre-check found it) or no longer
-      // archived is the same race answer as the zero-row UPDATE below, and
-      // takes precedence over the name rule.
-      const targetResult = await client.query<{ id: string; name: string; status: string }>(
-        `SELECT id, name, status FROM topics WHERE id = $1 AND team_id = $2`,
+      // #299 D3 / #310 D8a: re-read the target inside the lock (status is
+      // not immutable; for a default, the wording columns feed the classifier).
+      // Row missing (unreachable today: topics are never hard-deleted and the
+      // pre-check found it) or no longer archived is the same race answer as
+      // the zero-row UPDATE below, and takes precedence over the name rule and
+      // over any template read.
+      const targetResult = await client.query<{
+        id: string;
+        name: string;
+        prompt: string;
+        first_session_description: string | null;
+        status: string;
+        is_default: boolean;
+        template_topic_id: string | null;
+      }>(
+        `SELECT id, name, prompt, first_session_description, status, is_default, template_topic_id
+           FROM topics WHERE id = $1 AND team_id = $2`,
         [topicId, teamId],
       );
       const target = targetResult.rows[0];
@@ -1697,21 +1716,40 @@ export async function topicRoutes(app: FastifyInstance): Promise<void> {
           .send(buildErrorEnvelope("invalid_request", "This topic is already active.", "TOPIC_ALREADY_ACTIVE"));
       }
 
-      // #299 D1/D2: the active-name rule, in JS (never SQL lower()), inside
-      // the lock. The target is archived so it cannot match itself. No
-      // audit row, and no log line containing either name.
+      // #310: resolve the wording this restore applies. A custom or unlinked
+      // topic issues no template query; a linked default reads the template
+      // (one plain SELECT, no template lock). An error here propagates to the
+      // catch below (floor + rethrow): fail closed, never a silent team copy.
+      const [wording] = await resolveRestoreWording(client, [target], (anomaly) =>
+        request.log.warn(
+          { teamId, templateTopicId: anomaly.templateTopicId, reason: anomaly.reason },
+          "restore.template_row_anomalous",
+        ),
+      );
+      const applied = wording ?? failMissingWording(target.id);
+
+      // #299 D1/D2 + #310 D6: the active-name rule, in JS (never SQL lower()),
+      // inside the lock, on the name the topic WILL carry. The target is
+      // archived so it cannot match itself. No audit row, and no log line
+      // containing either name.
       const activeResult = await client.query<{ id: string; name: string; display_order: number }>(
         `SELECT id, name, display_order FROM topics WHERE team_id = $1 AND status = 'active'`,
         [teamId],
       );
       const conflict = findActiveNameConflict(
         activeResult.rows.map((r) => ({ id: r.id, name: r.name, displayOrder: r.display_order })),
-        target.name,
+        applied.appliedName,
       );
       if (conflict) {
         await client.query("ROLLBACK");
         await applyTimingFloor(startTime);
-        return sendTopicNameActive(reply, conflict);
+        return sendTopicNameActive(
+          reply,
+          conflict,
+          applied.appliedName !== target.name
+            ? restoreRenamedNameActiveMessage(applied.appliedName, target.name)
+            : TOPIC_NAME_ACTIVE_MESSAGE,
+        );
       }
 
       const maxResult = await client.query<{ new_position: number }>(
@@ -1722,15 +1760,33 @@ export async function topicRoutes(app: FastifyInstance): Promise<void> {
       );
       const newPosition = (maxResult.rows[0] as { new_position: number }).new_position;
 
+      // #310: name, prompt and first-session description carried as
+      // PARAMETERS (the template SELECT above is a separate statement, so this
+      // UPDATE never references the sentinel and the #216 scanner stays green).
+      // Annotation, provenance and template_topic_id are untouched.
+      // updated_at advances only when a field changed (D20).
       const restoreResult = await client.query<{ name: string; restored_at: Date }>(
         `UPDATE topics
             SET status = 'active',
                 display_order = $1,
                 restored_at = now(),
-                restored_by = $2
+                restored_by = $2,
+                name = $5,
+                prompt = $6,
+                first_session_description = $7,
+                updated_at = CASE WHEN $8::boolean THEN now() ELSE updated_at END
           WHERE id = $3 AND team_id = $4 AND status = 'archived'
           RETURNING name, restored_at`,
-        [newPosition, session.userId, topicId, teamId],
+        [
+          newPosition,
+          session.userId,
+          topicId,
+          teamId,
+          applied.appliedName,
+          applied.appliedPrompt,
+          applied.appliedDescription,
+          applied.changedFields.length > 0,
+        ],
       );
 
       if (restoreResult.rows.length === 0) {
@@ -1762,7 +1818,8 @@ export async function topicRoutes(app: FastifyInstance): Promise<void> {
           request.ip,
           "topic.restored",
           teamId,
-          JSON.stringify({ topic_id: topicId }),
+          // #310 D3: field NAMES only (always present, [] when none), never text.
+          JSON.stringify({ topic_id: topicId, changed_fields: applied.changedFields }),
         ],
       );
 
@@ -1785,10 +1842,22 @@ export async function topicRoutes(app: FastifyInstance): Promise<void> {
         status: "active",
         displayOrder: newPosition,
         restoredAt: restoredRow.restored_at.toISOString(),
+        changedFields: applied.changedFields,
+        ...(applied.wordingSource !== undefined ? { wordingSource: applied.wordingSource } : {}),
       };
       return reply.code(200).send(successResponse);
     } catch (err) {
-      await client.query("ROLLBACK");
+      // #310 D10a/S6: the thrown path serves the timing floor (as bulk does,
+      // #218 D22) so the template read adds no timing oracle on an error.
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackErr) {
+        request.log.error(
+          { err: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr) },
+          "topic.restored rollback failed",
+        );
+      }
+      await applyTimingFloor(startTime);
       throw err;
     } finally {
       client.release();
@@ -1867,8 +1936,19 @@ export async function topicRoutes(app: FastifyInstance): Promise<void> {
       await client.query("BEGIN");
       await lockTeamTopics(client, teamId);
 
-      const archivedResult = await client.query<{ id: string; name: string; display_order: number }>(
-        `SELECT id, name, display_order
+      // #310 D9: the archived default rows carry their wording columns and
+      // link so the shared helper can resolve the applied wording of every row
+      // from ONE template SELECT (no write; fail closed on any error).
+      const archivedResult = await client.query<{
+        id: string;
+        name: string;
+        prompt: string;
+        first_session_description: string | null;
+        display_order: number;
+        is_default: boolean;
+        template_topic_id: string | null;
+      }>(
+        `SELECT id, name, prompt, first_session_description, display_order, is_default, template_topic_id
            FROM topics
           WHERE team_id = $1 AND status = 'archived' AND is_default = true`,
         [teamId],
@@ -1878,8 +1958,23 @@ export async function topicRoutes(app: FastifyInstance): Promise<void> {
         [teamId],
       );
 
+      const wording = await resolveRestoreWording(client, archivedResult.rows, (anomaly) =>
+        request.log.warn(
+          { teamId, templateTopicId: anomaly.templateTopicId, reason: anomaly.reason },
+          "restore.template_row_anomalous",
+        ),
+      );
+      const wordingById = new Map(wording.map((w) => [w.id, w]));
+
+      // The planner and its signature are unchanged (B3): it is fed each row's
+      // APPLIED name, so the active-name rule runs on the name the row will
+      // carry. Winners follow restore order (display_order, then id).
       const plan = planDefaultRestore(
-        archivedResult.rows.map((r) => ({ id: r.id, name: r.name, displayOrder: r.display_order })),
+        archivedResult.rows.map((r) => ({
+          id: r.id,
+          name: getClassifiedOrThrow(wordingById, r.id).appliedName,
+          displayOrder: r.display_order,
+        })),
         activeResult.rows.map((r) => r.name),
       );
       // Mirrors single restore's COALESCE(MAX(display_order), 0): 0 only when
@@ -1888,7 +1983,7 @@ export async function topicRoutes(app: FastifyInstance): Promise<void> {
         activeResult.rows.length === 0
           ? 0
           : activeResult.rows.reduce((max, r) => Math.max(max, r.display_order), -Infinity);
-      const nameById = new Map(archivedResult.rows.map((r) => [r.id, r.name]));
+      // Skipped names are the applied (template) names, response-only.
       const skipped = plan.skipped.map((s) => ({ topicId: s.id, name: s.name, reason: s.reason }));
 
       if (plan.restore.length === 0) {
@@ -1898,22 +1993,48 @@ export async function topicRoutes(app: FastifyInstance): Promise<void> {
       } else {
         const ids = plan.restore.map((r) => r.id);
         const positions = plan.restore.map((_, i) => base + 1 + i);
+        const appliedRows = ids.map((id) => getClassifiedOrThrow(wordingById, id));
 
+        // One UPDATE shape for every class (D8c: the template SELECT above is a
+        // separate statement; this one carries the values as parameters and
+        // never references the sentinel). A NULL description stays NULL.
+        // updated_at advances only for rows whose wording actually changes.
         const updateResult = await client.query<{ id: string }>(
           `UPDATE topics
               SET status = 'active',
                   display_order = v.pos,
+                  name = v.name,
+                  prompt = v.prompt,
+                  first_session_description = v.description,
                   restored_at = now(),
-                  restored_by = $3
-             FROM unnest($1::uuid[], $2::int[]) AS v(id, pos)
-            WHERE topics.id = v.id AND topics.team_id = $4 AND topics.status = 'archived'
+                  restored_by = $6,
+                  updated_at = CASE
+                    WHEN topics.name IS DISTINCT FROM v.name
+                      OR topics.prompt IS DISTINCT FROM v.prompt
+                      OR COALESCE(topics.first_session_description, '') IS DISTINCT FROM COALESCE(v.description, '')
+                    THEN now() ELSE topics.updated_at END
+             FROM unnest($1::uuid[], $2::int[], $3::text[], $4::text[], $5::text[]) AS v(id, pos, name, prompt, description)
+            WHERE topics.id = v.id AND topics.team_id = $7 AND topics.status = 'archived'
           RETURNING topics.id`,
-          [ids, positions, session.userId, teamId],
+          [
+            ids,
+            positions,
+            appliedRows.map((w) => w.appliedName),
+            appliedRows.map((w) => w.appliedPrompt),
+            appliedRows.map((w) => w.appliedDescription),
+            session.userId,
+            teamId,
+          ],
         );
         if (updateResult.rows.length !== ids.length) {
           throw new BulkRestoreRowCountMismatchError(ids.length, updateResult.rows.length);
         }
 
+        // #310 D3: ids with no changed field are omitted; names only, never text.
+        const changedFieldsById: Record<string, string[]> = {};
+        for (const w of appliedRows) {
+          if (w.changedFields.length > 0) changedFieldsById[w.id] = w.changedFields;
+        }
         auditMetadata = {
           restored: plan.restore.map((r, i) => ({ topic_id: r.id, display_order: positions[i] })),
           skipped: plan.skipped
@@ -1921,6 +2042,7 @@ export async function topicRoutes(app: FastifyInstance): Promise<void> {
             .map((s) => ({ topic_id: s.id, reason: s.reason })),
           restored_count: plan.restore.length,
           skipped_count: plan.skipped.length,
+          changed_fields: changedFieldsById,
         };
         await client.query(
           `INSERT INTO audit_log
@@ -1938,10 +2060,12 @@ export async function topicRoutes(app: FastifyInstance): Promise<void> {
         await client.query("COMMIT");
 
         committed = {
-          restored: plan.restore.map((r, i) => ({
-            topicId: r.id,
-            name: nameById.get(r.id) ?? r.name,
+          restored: appliedRows.map((w, i) => ({
+            topicId: w.id,
+            name: w.appliedName,
             displayOrder: positions[i] as number,
+            changedFields: w.changedFields,
+            ...(w.wordingSource !== undefined ? { wordingSource: w.wordingSource } : {}),
           })),
           skipped,
         };

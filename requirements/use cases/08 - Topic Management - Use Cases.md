@@ -193,7 +193,7 @@
 ## Main Flow
 1. The administrator reads the template (`GET /api/v1/admin/default-topics`): every default including archived ones, each with its status, position, and who last changed it and when.
 2. The administrator makes a change: **add** a default (name, prompt, vote type, first-session description); **edit** a default's name, prompt or description (the vote type is fixed at creation); **archive** a default (it stops being copied to new teams; it is never deleted); **restore** an archived default (it returns at the end of the list); or **reorder** the active defaults (the whole list).
-3. The Application validates the change against the fixed limits (1 to 15 active defaults; name 60, prompt 400, description 800 characters; plain text; active names unique ignoring case and spacing), applies it in one transaction, writes one audit row holding the full before and after values, and returns the refreshed list together with the statement "Applies to teams created from now on. Existing teams keep their current topics."
+3. The Application validates the change against the fixed limits (1 to 15 active defaults; name 60, prompt 400, description 800 characters; plain text; active names unique ignoring case and spacing), applies it in one transaction, writes one audit row holding the full before and after values, and returns the refreshed list together with the statement "Applies to teams created from now on. Existing teams keep their active topics as they are; an existing team that restores this topic from its archive gets this wording."
 4. Teams created after the change receive the new set. The administrator can read the change history (`GET .../history`) and, to undo a change, edits the value back from the before-value in the history.
 
 ## Alternate Flows
@@ -230,7 +230,7 @@
 
 ## Notes
 - **Existing teams keep their copy.** The copy-on-create rule (BRD 6.4) is unchanged: an edit changes what future teams, and teams recovered from zero topics, receive. A team created before an edit and still locked before its first session keeps the set it was created with.
-- **Accepted consequences, documented.** A rename is not propagated: each team keeps its own copy of the topic under its current name, and the link from a team's default to its template default (`template_topic_id`, #311) survives the rename, so restore, bulk restore and the `defaultTopicsNotActive` list keep working; only teams that never had the topic see the new name; restoring a default on a team returns that team's own superseded wording; teams created at different times can show different wording for the "same" topic.
+- **Accepted consequences, documented.** A rename does not change a team's ACTIVE topic: each team keeps its own copy under its current name, and the link from a team's default to its template default (`template_topic_id`, #311) survives the rename, so restore, bulk restore and the `defaultTopicsNotActive` list keep working; only teams that never had the topic see the new name. Since #310, restoring a default from the archive returns the template's CURRENT wording (and name), with the team's annotation untouched, so an administrator's edit reaches an existing team when it restores that topic; a default that is retired, missing or unlinked restores the team's own copy; teams created at different times can still show different wording for the "same" topic until they restore.
 - **Single administrator control.** A change needs one administrator and no approver; it is detected (a structured log event per write) rather than prevented. Reopen if the number of administrators grows beyond a handful or after an incident.
 - Operational detail (audit queries, retention, redaction, alerting) is in `docs/deployment.md`, "Default topic maintenance".
 
@@ -600,9 +600,13 @@ An Application Administrator follows the same flow with the same validation and 
 - **Unsaved edit on the screen:** The control is disabled with "Save or discard your edit first."
 - **Team is locked, role no longer allowed, team not found, rate limit, or system error:** The dialog closes, a message is shown, and nothing is changed.
 - **Restoring only some topics:** Not offered here; restore them one at a time from the archived list.
+- **Name collision on a renamed template (#310):** The collision rule runs on the name the topic will carry. If the template default was renamed and the new name matches an active topic, the default is skipped ("Not restored") under the template name and stays archived and unchanged.
+- **Retired or missing template default (#310):** If the template default was archived or no longer exists, the team's own copy is restored unchanged and the screen says "Restored your team's copy; it is not part of the current default set."
+- **Unlinked default (#310):** A default copied before the link existed restores as the team's own copy, the same way. No name matching is attempted.
+- **Duplicate linked rows (#310):** If the team holds several archived rows for one default (or two defaults now share a name), the earlier in the prior order is restored and the others are skipped and left archived.
 
 ## Postconditions
-- **Success:** Every restorable archived default is active again at the end of the list, with its history. Sessions whose room is already open are unchanged.
+- **Success:** Every restorable archived default is active again at the end of the list, with its history, carrying the current default wording (#310) unless the default is retired, missing or unlinked. Sessions whose room is already open are unchanged.
 - **Failure:** No topic changes (one transaction).
 
 ## Acceptance Criteria
@@ -616,6 +620,8 @@ An Application Administrator follows the same flow with the same validation and 
 - [ ] The restore is recorded once in the audit log without topic names, and per topic in the restored-by and restored-at columns.
 - [ ] Nothing about the restore appears to participants or in any session view, and open sessions are unchanged.
 - [ ] Neither the dialog nor the result mentions reset, canonical wording, trends or lost history.
+- [ ] A restored linked default carries the template's current name, prompt and description; the annotation is untouched; there is no opt-out (#310).
+- [ ] A short line beside a restored topic says when the wording changed or the team's copy was restored, and nothing otherwise (#310; strings provisional until Facilitator sign-off).
 
 ## FR-8.6 traceability
 | Clause | Before | After |
@@ -624,7 +630,7 @@ An Application Administrator follows the same flow with the same validation and 
 | "restorable" for a team with zero active topics | Met by assign-defaults (#200, administrator only) | Unchanged; bulk restore is the preferred first step when restorable archived defaults exist |
 | "visible" for teams whose default rows were edited, deleted, or never existed | Open | Still open |
 | Partial or selective restore | Single restore only | Still single restore |
-| Canonical wording on restore | Not met (the original row returns with team edits) | Still not met; an edited default returns under its edited name and the copy does not promise otherwise |
+| Canonical wording on restore | Not met (the original row returns with team edits) | Met by #310 (FR-8.6a): a linked default returns with the template's current name, prompt and description; retired, missing and unlinked defaults return the team's copy and the screen says so |
 
 ## Notes
 - Customs first, defaults last: restored defaults are appended, so a tailored team's baseline ends up at the bottom. Reset-to-canonical-order is a separate, later issue.

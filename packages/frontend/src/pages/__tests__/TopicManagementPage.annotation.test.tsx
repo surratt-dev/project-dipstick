@@ -55,6 +55,7 @@ function archivedTopic(overrides: Partial<Archived> = {}): Archived {
   return {
     topicId: "topic-old",
     name: "Old Topic",
+    appliedName: "Old Topic",
     prompt: "An old prompt",
     voteType: "finger",
     isDefault: false,

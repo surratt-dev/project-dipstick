@@ -1,0 +1,106 @@
+## Context
+
+Single restore (TOPIC-005) flips the team's archived row to active, appends at MAX+1 and never reads the template. Bulk restore selects the team's archived `is_default` rows and runs the shared `planDefaultRestore` (prior-order sort, normalized-name dedup, `NAME_ACTIVE` skip). `defaultTopicsNotActive` joins ACTIVE template rows to team rows by `template_topic_id` (#311). Restore is gated by the standing-facilitator-or-admin check and by the customization lock (a team cannot restore before its first session completes, and never from inside a session).
+
+Verified facts that shrink the problem:
+1. No team-side edit path exists. Every production `UPDATE topics` is archive, restore, bulk restore, reorder, annotation (writes only `team_annotation` and its provenance), or the #216 maintenance writer (sentinel team rows only).
+2. Template `vote_type` is immutable, so only name, prompt and first-session description can differ from a team copy.
+3. `session_topics` snapshots `topic_name`, `topic_prompt` and annotation at session creation, so past and in-progress sessions are safe.
+4. `template_topic_id` has no unique index (deliberate, #311); an active and an archived row linked to one default can coexist.
+5. `checkWritableTeam` (#188) inspects only the request's team id and never reads template rows; the #216 structural test guards WRITES to the sentinel's topics. This change adds a READ of template rows and writes only the real team's rows, so neither is touched.
+6. Checked in code (security review, lock-bypass question): single restore and bulk restore both call `checkCustomizationLockGate` for every actor; `application_admin` has NO bypass on them (the only lock-exempt write is assign-defaults, #200/#296, which this change does not touch). Restore therefore does not widen #296: an admin restore on a locked team is `409 TOPIC_CUSTOMIZATION_LOCKED`, and an unlocked-team admin restore writes canonical text only.
+7. No production code reads `topic.restored` or `topic.defaults_restored` rows (only tests do), so the #271 reader inventory has no entry to change for them; the new metadata shape is pinned by the restore integration tests instead.
+
+Stakeholders: Devon (baseline fidelity, no configurability), Priya Nair (Facilitator; cross-team comparability, copy sign-off), Marcus Delgado (BA; acceptance rows).
+
+## Goals / Non-Goals
+
+**Goals:**
+- A restored linked default carries the template's current name, prompt and first-session description, identically for single and bulk.
+- Say what happened once, in field names only, at the moment it is actionable.
+- Keep every existing guard, lock, authorization and isolation property.
+
+**Non-Goals:**
+- No toggle, no keep-my-wording setting, no confirmation, diff view or changelog.
+- No persistent "wording changed" marker, no trend-dashboard marking (recorded known limitation; separate issue if wanted).
+- No rollback to the replaced text (accepted, D17).
+- No fuzzy name matching for unlinked rows; no live-session gate (snapshots make it a no-effect case).
+- No change to the template-id 404 on TOPIC-005.
+
+## Decisions
+
+**D1 Overwrite always, single and bulk.** Alternatives: (b) preserve team edits, rejected: there is no edit signal and no edit path, so it is machinery for a nonexistent case and a configurable-in-spirit escape hatch; (c) store the replaced text, rejected: it would put topic text in team audit rows. Revisit only on assumption A1 breaking.
+
+**D2 One additive signal shape.** Per restored topic: `changedFields: Array<"name"|"prompt"|"firstSessionDescription">` (always present; exact string equality; NULL and empty description are equal) and `wordingSource: "current_default"|"team_copy"` (`is_default` rows only). No text values beyond the existing `name`. `annotationKept` was considered and cut (review disposition): the annotation is simply untouched.
+
+**D3 Audit and log carry field names only.** `topic.restored` metadata `{topic_id, changed_fields}` (always present). `topic.defaults_restored` gains `changed_fields: {"<topicId>": ["prompt"], ...}`, omitting ids with none. The no-topic-text-in-audit rule stands; the #271 audit-inventory test is pinned to this shape.
+
+**D5 Rename rule.** The team row takes the template's new name. Recorded as the sanctioned exception to "team topic names do not change".
+
+**D6 Single collision.** The active-name rule runs on the template name. 409 `TOPIC_NAME_ACTIVE`, archived row unchanged. Server message (contract text): `"<template name>" (restoring "<clicked name>") is already in use by an active topic. Archive that topic first, or leave this one archived.` The screen does NOT display server text (#299 convention: the name-conflict message is client-owned, `restoreNameActiveMessage`); it gains a variant taking the clicked name and the applied name, both of which the client already has (the row, and `appliedName` from D18), so there is no wire change to the 409 body (`conflictingTopicId`, `conflictingName` only). A parity test pins client text to the contract template. Teams cannot rename, so archive is the only next step. The message is response-only: no request log, error log or audit row records it. No audit row (deliberate, #299); `updated_at` unchanged. Authorization denials keep the existing `attemptedOperation` audit path.
+
+**D7 Bulk collision.** Skipped `NAME_ACTIVE` on the template name; the skipped entry carries the template name. The existing "N restored, M skipped" summary stands.
+
+**D8 Template read and locking (revised: plain SELECT).** Inside the team transaction (READ COMMITTED), after `lockTeamTopics(team)`, one plain statement: `SELECT id, name, prompt, first_session_description FROM topics WHERE id = ANY($linked) AND team_id = $sentinel AND status = 'active'`. No `FOR SHARE`, no sentinel advisory lock. Why: the only property wanted is a whole, non-torn version of each template row, and a single statement under READ COMMITTED is one snapshot, so it already gives that (engineer B6; my earlier "could tear" reasoning was wrong). `FOR SHARE` would add only mutual exclusion with a template edit, which nothing needs, and would add a lock-wait failure mode (and an UPDATE-privilege requirement) on a path that otherwise has none. The #216 writer sets `lock_timeout` because it takes the sentinel advisory lock and writes; restore takes no template lock, so there is nothing for a restore `lock_timeout` to bound, which closes security S3's hang concern by removal rather than by a timeout. There is no lock edge between restore and the #216 writer at all (the writer takes `lockTeamTopics(SENTINEL)` and row locks on sentinel rows; restore takes only the team lock and reads sentinel rows without locking, which MVCC never blocks), so there is no cycle and none to argue. Constraints: (a) the sentinel is the bound `DEFAULT_TOPICS_TEAM_ID` constant, never request, team-row or linked-row data (S1; the #216 scanner cannot see a runtime sentinel); (b) explicit column list, never `SELECT *`, and never the sentinel row's annotation or provenance; (c) the SELECT and the restore UPDATE are TWO statements, the UPDATE carrying the values as parameters, and the helper that references the sentinel executes no topics write, so the #216 scanner (which flags a write whose statement or executing call references the sentinel) stays green; a later "simplify to UPDATE ... FROM template" would trip it and is forbidden; (d) bulk reads all its template rows in one statement. Bulk and single already fail closed on any error (below, D10a).
+
+**D8a Single-restore order inside the lock.** Re-read the target (`id, name, prompt, first_session_description, status, is_default, template_topic_id`; widened from #299's `id, name, status`), then: not archived -> `TOPIC_ALREADY_ACTIVE` (no template read); custom or unlinked -> no template read; linked -> template SELECT; then the name rule on the applied name; then UPDATE. The pre-lock `checkTopicExistsAndArchived` stays as the 404/422 fast path, so a not-found or template id never reaches the SELECT (S6).
+
+**D9 Duplicate linked rows.** Bulk: `planDefaultRestore` is fed the restore-time (template) name for linked rows, sorted by prior `display_order` then id, so the loser collides and is skipped, left archived. Single: the name rule decides. No unique index (it would forbid legitimate archived+active coexistence); the post-overwrite name rule is the backstop.
+
+**D10 Retired, missing or anomalous template row.** Restore the team's own copy unchanged (`team_copy`, `changedFields: []`) with the one team-copy line. A missing row, a row outside the template team (including a team row whose `template_topic_id` points at another real team's topic: the constant-sentinel scope returns nothing, no foreign text is copied) and a retired row are the same. Anomalous (S5/B8): a template row whose name is blank after trim or over the team-side name limit, or whose prompt violates the team-side limit (500), or whose description exceeds the TEMPLATE-side limit (800 code points, null valid), is treated as unusable, i.e. as retired for that row (`team_copy`), and logs one operator warning carrying the template topic id and a reason code only, never text. Name and prompt reuse the add-custom-topic limits; the description uses `isValidTemplateDescription` (800, the #216 admin ceiling) because the template is the source of record for restored text, a 501-800 character description is already a legal state on team rows (`copyCanonicalDefaults`), and the team Add limit (500) exists to stop team input, not to judge template text. The team Add limit is unchanged (implementation review, architect). Reason: aborting would let one bad template row deny restore to every team (bulk is all-or-nothing), and propagating a blank name would produce an unrenderable active topic. This reverses the earlier "blank name collides like any name" rule. `defaultTopicsNotActive` (active-only, D13) never offers a retired-linked row, but bulk restore selects ALL archived `is_default` rows, so a retired-linked row IS restored by bulk, as `team_copy`; single restore from the archived list works too.
+
+**D10a Fail closed.** Any error or timeout on the template SELECT aborts the restore (single: 5xx via the existing error path; bulk: rolls back every row). It is never classified as retired or missing and never falls back to `team_copy`: a silent stale-wording restore is the defect #310 fixes. Single restore's error path applies `applyTimingFloor` like bulk (the #218 bulk decision D22), so the new query adds no timing oracle on a thrown path. A test injects a template-read error for single and bulk.
+
+**D11 Unlinked default.** No fuzzy match. Single restore on the row's own id restores as is, `team_copy`. Bulk restores such rows as is under the existing plan, each `team_copy`. TOPIC-005 called with a TEMPLATE id keeps answering 404 (the endpoint takes the team's own row id).
+
+**D12 Custom archived topic.** Identical to today; the template is not read. Single restore branches on `is_default AND template_topic_id IS NOT NULL`.
+
+**D13 List display.** `defaultTopicsNotActive` linked entries show the template name; suppression compares on it; `topicId` unchanged. The query already selects `default_topic_name`; use it and drop the team-name column. It lists only ACTIVE-template entries and one linked row (lowest id) per default, so with duplicate archived linked rows only one id is offered (consistent with D9).
+
+**D18 Applied name on TOPIC-002 (resolves engineer F1).** The management screen's bulk preview runs the shared `planDefaultRestore` on archived rows and deliberately never reads `defaultTopicsNotActive` (#197), so with the server now planning on template names the preview, `canBulkRestore`, the dialog count and `bulkResultLine` would diverge in the stable state (archived "Pawns", template "Delivery", active "Delivery": client says restore 1, server skips it, the screen prints a false "list changed" line). Fix: `GET /topics/all` (TOPIC-002) adds one required field `appliedName: string` to each ARCHIVED entry: for an `is_default` row linked to an ACTIVE, valid template topic, the template's current name; otherwise the row's own name (so the client needs no `??`). One additional read-only, constant-sentinel, explicit-column query (the D8 constraints apply; for archived `is_default` linked rows only; none issued when there are none). The client feeds `planDefaultRestore` the `appliedName` values (the planner and its signature are unchanged, B3), uses it in the single-restore confirm dialog, `archivedRefetchFailedMessage` and `restoredRefetchFailedMessage`, and in the 409 text (D6); the "cannot drift" comment is updated to say it holds because both sides feed the planner the same applied names. The remaining race (template edited between list read and click) stays D15. No other field, no template text beyond the name, and the name is wording the team receives on restore anyway.
+
+**D14 Display order unchanged.** Single appends at MAX+1; bulk in prior-order sequence. Restore order is `display_order` then `id`, which is also the duplicate-winner order. Restore never touches an active row (`422 TOPIC_ALREADY_ACTIVE` as today). Bulk is all-or-nothing in one transaction; skips are outcomes.
+
+**D15 Template edited between list read and click.** Acceptable: the response reports the name actually applied and `changedFields`; the page refetches, then sets the result line (D19).
+
+**D16 Sessions.** Restore writes only the team's `topics` row; `session_topics` snapshots are untouched, including a topic being revealed. Stated requirement and a test; no live-session gate.
+
+**D19 Result lines survive their own refetch (resolves engineer F3).** Single restore ends in a quiet refetch (`finishAfterTopicWrite`), so "cleared on refetch" would erase the line at once. Follow the `bulkResult` pattern: set the line AFTER the refetch resolves; clear it on the next restore, the next write action (as `openBulkRestore` clears `bulkResult`), or navigation; never on the restore's own refetch. Bulk keeps a keyed structure (topicId to line); each line names the applied name from the response rather than relying on row position, because the row now sits in the active list under a possibly different name.
+
+**D20 `updated_at` (engineer B5).** A successful restore sets `updated_at = now()` when any of name, prompt or description changed (single and bulk), so "last modified" does not lie; left as is when no field changed (the status flip alone keeps today's behaviour). 409 and skips leave it unchanged. No reader of `updated_at` for cache validation was found; stated so it is a decision, not an accident.
+
+**D21 Admin-facing #216 statements (security S2).** `SCOPE_STATEMENT` and `RENAME_NOTICE` become false once restore pulls template wording, and administrators use them to judge blast radius. Both constants, their tests and the DEFTOPIC "Accepted consequences" text are updated in this change. Proposed text (PROVISIONAL, Facilitator and Devon sign-off, same merge gate as the screen strings): `SCOPE_STATEMENT` = "Applies to teams created from now on. Existing teams keep their active topics as they are; an existing team that restores this topic from its archive gets this wording." (keeps the pinned `^Applies to teams created from now on` prefix). `RENAME_NOTICE` = "Renamed. Teams that already have this topic keep it under its current name until they restore it from their archive; then it takes this name. Teams that never had this topic will see the new name." (keeps `^Renamed\\.` and avoids the forbidden phrases "stop matching", "name-based", "no longer", "match", "pair"). The exact-text pin in `default-topic-maintenance.test.ts` is updated to the new text.
+
+**D23 Threat model (security S2).** Amend `requirements/High-Level Architecture.md` (where the #296 entries live): (1) new trust edge: a team-scoped restore READS sentinel rows, read-only, constant scope, explicit columns; (2) template integrity now propagates to existing teams lazily on restore, with no per-team approval, widening the existing admin-compromise-to-new-teams path; mitigations are #216 validation and audit on template writes, field-names-only restore audit, no opt-out; residual is D17 (no rollback), and if A1 breaks the overwritten team text becomes an audit loss; (3) amend the #296 entry: restore sources text only from the template, takes the customization lock for every actor including `application_admin`, so it does not widen #296 (fact 6); (4) annotation/wording mismatch is integrity-of-meaning, no security action.
+
+**D17 Rollback.** Accepted: no way back to replaced text. Template history (DEFTOPIC-007 before/after) holds the template's earlier values.
+
+**Implementation shape.** One shared helper resolves a restore plan for a set of archived default rows: read template rows (D8), classify each row (`current_default`, retired or missing, unlinked, custom), compute the applied name/prompt/description, `changedFields` and `wordingSource`, and feed the applied names to `planDefaultRestore`. Single and bulk both call it, so the signal and collision behavior cannot drift. The UPDATE sets name, prompt and first-session description together with status, `display_order`, `restored_at/by`.
+
+## Risks / Trade-offs
+
+- [A team-side edit capability is introduced later and restore silently discards it] -> Assumption A1 is written into the spec; the trigger to revisit is any such proposal.
+- [Rename surprises a facilitator ("I clicked Pawns, got Delivery")] -> Collision message names both; the wording line (visible text with `role="status"`, not just an API field) appears whenever a field changed; the list shows the template name.
+- [Annotation no longer fits new wording] -> Accepted and untouched; revisit if the Facilitator asks after real use.
+- [Trend line spans a wording change] -> Known limitation: restored topics already have a trend gap at the restore, and snapshots keep every historical name and prompt so it can be derived later.
+- [Template read touches the #188/#216 guards] -> Read only, constant sentinel, two-statement shape (D8); the structural test must pass unchanged. If it flags new code, the code is wrong.
+- [Deadlock or lock hang] -> None: restore takes no template lock (D8).
+- [A1 unguarded] -> Task 6.9 is REQUIRED: the #216 scanner (`template-writer-scanner.ts`, `scanSource`) already finds every topics write with its enclosing function, so the guard is a small allowlist test (cheap; reuse, no new scanner).
+- [Admin text now misleading] -> D21.
+- [Copy strings not final] -> Strings are provisional; Facilitator sign-off is a merge gate (tasks section 10).
+
+## Open Questions
+
+1. Product owner: is any team-side topic edit planned (A1)? If yes, D1 reopens. PR-body item; cannot be confirmed by the author.
+2. Facilitator (and Devon for D21): sign-off on the two screen strings and the two admin-facing constants (merge gate).
+3. Product owner: blast radius (teams with archived defaults) and comms need. PR-body item.
+4. Follow-up issue for trend-dashboard wording markers: noted in the PR body, not built here.
+
+## Review dispositions (design reviews: Engineer Marcus Oyelaran, Security Tomas Ferreira)
+
+- Engineer F1: accepted; D18 (`appliedName` on archived TOPIC-002 entries; planner unchanged). F2: accepted, client-owned 409 text with the clicked and applied names; no wire change (D6). F3: accepted, D19.
+- Task numbers below refer to the pre-review task list; tasks.md was since reordered (see tasks-review-architect.md). - B1: D8a. B2: tasks 3.1 to 3.3 (five-array `unnest`, NULL description preserved, `rows.length` guard kept, one UPDATE shape for all classes). B3: accepted, former task 1.1 dropped; planner untouched. B4: task 7.1 notes mocked-DB query-order shifts; new behaviour is covered by integration tests. B5: D20. B6: plain SELECT chosen, no `FOR SHARE`, no restore `lock_timeout` (D8, justified). B7: D13/D10 reworded. B8: blank/anomalous template row falls back to `team_copy` (D10); single-restore catch applies the timing floor (D10a); the id-keyed `changed_fields` lists only restored ids and is bounded by team topic count (accepted, uncapped).
+- Security S1: accepted (D8 constraints a-b; task 7.4 test for a link to another real team's topic). S2: accepted (D21, D23, tasks 8.7 and 6.1). S3: accepted as fail closed (D10a); the lock_timeout requirement is met by removing the lock. S4: response-only 409/skip text stated (D6), seeded-text scan extended to the 409, skip and injected-rollback paths (7.8), no production reader of the two operations so no #271 inventory edit (fact 7), two-statement constraint (D8c). S5: D10. S6: D8a plus a timing-floor test that exercises the template-read path (7.9). Lock-bypass question: answered from code (fact 6). Task 7.10 promoted to required.
+
+
+**Implementation review notes.** Security F2 (A1 guard evasion shapes: tuple assignment, concatenated SQL, writers inside the two allowlisted handlers) is accepted as is: the guard is a best-effort tripwire for a team-edit feature that does not exist; revisit with A1. Security F1 is closed by route-level injected template-read error tests (single and bulk).
