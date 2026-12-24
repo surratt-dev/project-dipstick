@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { DEFAULT_TOPICS_TEAM_ID } from "../default-topics.js";
 import {
   classifyRestoreRows,
@@ -9,7 +11,6 @@ import {
 } from "../restore-wording.js";
 import {
   firstInvalidTopicField,
-  isValidTemplateDescription,
   isValidTopicDescription,
   isValidTopicName,
   isValidTopicPrompt,
@@ -34,7 +35,7 @@ function tpl(over: Partial<TemplateWordingRow> = {}): TemplateWordingRow {
 const one = (row: RestoreCandidateRow, templates: TemplateWordingRow[]) => classifyRestoreRows([row], templates)[0]!;
 
 describe("topic-field-validation (shared with the Add validator)", () => {
-  it("applies the Add limits: name 1-100 trimmed, prompt 1-500 trimmed, description <=500 plain length", () => {
+  it("applies the Add limits: name 1-100 trimmed, prompt 1-500 trimmed, description <=800, all in code points after trim", () => {
     expect(isValidTopicName("  x ")).toBe(true);
     expect(isValidTopicName("   ")).toBe(false);
     expect(isValidTopicName("x".repeat(100))).toBe(true);
@@ -44,8 +45,9 @@ describe("topic-field-validation (shared with the Add validator)", () => {
     expect(isValidTopicPrompt("p".repeat(501))).toBe(false);
     expect(isValidTopicDescription(null)).toBe(true);
     expect(isValidTopicDescription("")).toBe(true);
-    expect(isValidTopicDescription("d".repeat(501))).toBe(false);
-    expect(firstInvalidTopicField({ name: "a", prompt: "", firstSessionDescription: "d".repeat(501) })).toBe("prompt");
+    expect(isValidTopicDescription("d".repeat(800))).toBe(true);
+    expect(isValidTopicDescription("d".repeat(801))).toBe(false);
+    expect(firstInvalidTopicField({ name: "a", prompt: "", firstSessionDescription: "d".repeat(801) })).toBe("prompt");
     expect(firstInvalidTopicField({ name: "a", prompt: "b", firstSessionDescription: null })).toBeNull();
   });
 });
@@ -72,9 +74,36 @@ describe("classifyRestoreRows (pure)", () => {
     expect(same.wordingSource).toBe("current_default");
   });
 
-  it("a case-only change counts (exact equality, no trim or case folding)", () => {
+  it("a case-only change counts (case-sensitive); trailing whitespace does not (trimmed comparison, #326)", () => {
     expect(one(team({ name: "Pawns" }), [tpl({ name: "pawns" })]).changedFields).toEqual(["name"]);
-    expect(one(team({ name: "Pawns" }), [tpl({ name: "Pawns " })]).changedFields).toEqual(["name"]);
+    expect(one(team({ name: "Pawns" }), [tpl({ name: "Pawns " })]).changedFields).toEqual([]);
+  });
+
+  it("#326: padded template name/prompt apply trimmed; trimmed-equal fields are not changed", () => {
+    const c = one(team({ name: "Pawns", prompt: "P" }), [tpl({ name: "  Pawns  ", prompt: " P\n" })]);
+    expect(c).toMatchObject({ wordingClass: "current_default", appliedName: "Pawns", appliedPrompt: "P", changedFields: [] });
+    const d = one(team({ name: "Old", prompt: "P" }), [tpl({ name: "  New  ", prompt: "P" })]);
+    expect(d.appliedName).toBe("New");
+    expect(d.changedFields).toEqual(["name"]);
+  });
+
+  it("#326: an 800-code-point template description restores exactly and is not anomalous", () => {
+    const desc = "\u{1F600}".repeat(800);
+    const c = one(team(), [tpl({ first_session_description: desc })]);
+    expect(c).toMatchObject({ wordingClass: "current_default", wordingSource: "current_default", appliedDescription: desc });
+    expect(c.anomaly).toBeUndefined();
+  });
+
+  it("#326: a 400-emoji template prompt and 60-emoji name are not anomalous (team limits, code points)", () => {
+    const c = one(team(), [tpl({ name: "\u{1F600}".repeat(60), prompt: "\u{1F600}".repeat(400) })]);
+    expect(c.wordingClass).toBe("current_default");
+  });
+
+  it("#326: a blank-name template row is anomalous: team copy, reason names the field only", () => {
+    const c = one(team(), [tpl({ name: "   ", prompt: "SECRET-PROMPT-TEXT" })]);
+    expect(c).toMatchObject({ wordingClass: "anomalous", wordingSource: "team_copy" });
+    expect(c.anomaly).toEqual({ templateTopicId: T1, reason: "invalid_name" });
+    expect(JSON.stringify(c.anomaly)).not.toContain("SECRET");
   });
 
   it("NULL and empty description are equal; NULL is preserved, not coerced", () => {
@@ -149,14 +178,14 @@ describe("classifyRestoreRows (pure)", () => {
     expect(one(team(), [tpl({ first_session_description: null })]).wordingClass).toBe("current_default");
   });
 
-  it("isValidTemplateDescription boundaries; team Add limit stays 500", () => {
-    expect(isValidTemplateDescription(null)).toBe(true);
-    expect(isValidTemplateDescription(undefined)).toBe(true);
-    expect(isValidTemplateDescription("d".repeat(800))).toBe(true);
-    expect(isValidTemplateDescription("d".repeat(801))).toBe(false);
-    expect(isValidTemplateDescription(5)).toBe(false);
-    expect(isValidTopicDescription("d".repeat(500))).toBe(true);
-    expect(isValidTopicDescription("d".repeat(501))).toBe(false);
+  it("description boundaries: null/undefined valid, 800 code points valid, 801 not, non-string not", () => {
+    expect(isValidTopicDescription(null)).toBe(true);
+    expect(isValidTopicDescription(undefined)).toBe(true);
+    expect(isValidTopicDescription("d".repeat(800))).toBe(true);
+    expect(isValidTopicDescription("d".repeat(801))).toBe(false);
+    expect(isValidTopicDescription(5)).toBe(false);
+    expect(isValidTopicDescription("😀".repeat(800))).toBe(true);
+    expect(isValidTopicDescription("😀".repeat(801))).toBe(false);
   });
 
   it("custom: no signal source, wordingSource absent, changedFields []", () => {
@@ -218,5 +247,34 @@ describe("resolveRestoreWording", () => {
   it("propagates a template read error", async () => {
     const query = vi.fn().mockRejectedValue(new Error("down"));
     await expect(resolveRestoreWording({ query }, [team()])).rejects.toThrow("down");
+  });
+});
+
+describe("#326 seed rows are never anomalous (task 2.5)", () => {
+  // Parse migration 11's INSERT: each row is (team, name, prompt, vote, order, bool, description).
+  const sqlPath = fileURLToPath(new URL("../../../migrations/11_default_topics_correction.sql", import.meta.url));
+  const sql = readFileSync(sqlPath, "utf8");
+  const insert = sql.slice(sql.indexOf("INSERT INTO topics"), sql.indexOf("-- Down Migration"));
+  const rows: { name: string; prompt: string; description: string }[] = [];
+  for (const m of insert.matchAll(new RegExp(`\\(\\s*'${DEFAULT_TOPICS_TEAM_ID}',\\s*'((?:[^']|'')*)',\\s*'((?:[^']|'')*)',\\s*'[a-z_]+',\\s*\\d+,\\s*true,\\s*'((?:[^']|'')*)'\\s*\\)`, "g"))) {
+    rows.push({ name: m[1]!.replace(/''/g, "'"), prompt: m[2]!.replace(/''/g, "'"), description: m[3]!.replace(/''/g, "'") });
+  }
+
+  it("parses all twelve live seed rows and their maxima are 36 / 61 / 262", () => {
+    expect(rows).toHaveLength(12);
+    expect(Math.max(...rows.map((r) => [...r.name].length))).toBe(36);
+    expect(Math.max(...rows.map((r) => [...r.prompt].length))).toBe(61);
+    expect(Math.max(...rows.map((r) => [...r.description].length))).toBe(262);
+  });
+
+  it("classifyRestoreRows never reports a seed row as anomalous", () => {
+    rows.forEach((r, i) => {
+      const id = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+      const t = tpl({ id, name: r.name, prompt: r.prompt, first_session_description: r.description });
+      const c = one(team({ template_topic_id: id, name: "Renamed", prompt: "Other" }), [t]);
+      expect(c.wordingClass, r.name).not.toBe("anomalous");
+      expect(c.anomaly, r.name).toBeUndefined();
+      expect(c.wordingSource, r.name).toBe("current_default");
+    });
   });
 });

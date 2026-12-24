@@ -1,5 +1,7 @@
 import type { AddCustomTopicRequest, GetAllTopicsResponse, TopicConflictError, VoteType } from "@dipstick/shared";
 import {
+  TEAM_TOPIC_LIMITS,
+  codePointLength,
   TOPIC_CUSTOMIZATION_LOCKED_CODE,
   TOPIC_NAME_ACTIVE_CODE,
   findActiveNameConflict,
@@ -32,9 +34,26 @@ export type AddFieldErrors = Partial<Record<AddFormField, string>>;
 // Form order; the first failing field in this order receives focus.
 export const ADD_FORM_FIELD_ORDER: readonly AddFormField[] = ["name", "prompt", "voteType", "firstSessionDescription"];
 
-export const NAME_MAX_LENGTH = 100;
-export const PROMPT_MAX_LENGTH = 500;
-export const DESCRIPTION_MAX_LENGTH = 500;
+// Limits come from the shared constants (#326), in code points after trim.
+// The browser maxLength counts UTF-16 units, so it is set to 2 x the limit: a
+// safety bound that can never clip a value the server accepts. It is UX only;
+// the server is authoritative.
+export const NAME_MAX_LENGTH = TEAM_TOPIC_LIMITS.name;
+export const PROMPT_MAX_LENGTH = TEAM_TOPIC_LIMITS.prompt;
+export const DESCRIPTION_MAX_LENGTH = TEAM_TOPIC_LIMITS.description;
+export const INPUT_MAX_LENGTH_FACTOR = 2;
+
+/** Length the counter and the over-limit check use: code points after trim. */
+export function trimmedLength(value: string): number {
+  return codePointLength(value.trim());
+}
+
+/** Inline over-limit message for a field, or undefined when within its limit. */
+export function overLimitMessage(field: "name" | "prompt" | "firstSessionDescription", value: string): string | undefined {
+  const max = field === "name" ? NAME_MAX_LENGTH : field === "prompt" ? PROMPT_MAX_LENGTH : DESCRIPTION_MAX_LENGTH;
+  // One message per field, shared with the server-422 path (spec copy).
+  return trimmedLength(value) > max ? SERVER_FIELD_MESSAGES[field] : undefined;
+}
 
 // Client-side required-field messages (spec "Submitting validates required
 // fields on the client before any request").
@@ -45,10 +64,10 @@ export const VOTE_TYPE_REQUIRED_MESSAGE = "Choose a vote type.";
 // Client-owned copy for a server 422 (design.md Decision 5, engineer review
 // S3). The validator's error.message is API-contract text and is never shown.
 export const SERVER_FIELD_MESSAGES: Record<AddFormField, string> = {
-  name: "Enter a topic name of up to 100 characters.",
-  prompt: "Enter a prompt of up to 500 characters.",
+  name: `Enter a topic name of up to ${NAME_MAX_LENGTH} characters.`,
+  prompt: `Enter a prompt of up to ${PROMPT_MAX_LENGTH} characters.`,
   voteType: "Choose a vote type.",
-  firstSessionDescription: "Keep the description to 500 characters or fewer.",
+  firstSessionDescription: `Keep the description to ${DESCRIPTION_MAX_LENGTH} characters or fewer.`,
 };
 export const SERVER_UNKNOWN_FIELD_MESSAGE = "The topic couldn't be added. Check each field and try again.";
 
@@ -62,12 +81,19 @@ export function isAddFormDirty(values: AddFormValues): boolean {
   );
 }
 
-/** Required-field validation. Returns an empty object when the form may be submitted. */
+/** Required-field and over-limit validation. Returns an empty object when the form may be submitted. */
 export function validateAddForm(values: AddFormValues): AddFieldErrors {
   const errors: AddFieldErrors = {};
   if (values.name.trim() === "") errors.name = NAME_REQUIRED_MESSAGE;
   if (values.prompt.trim() === "") errors.prompt = PROMPT_REQUIRED_MESSAGE;
   if (values.voteType === null) errors.voteType = VOTE_TYPE_REQUIRED_MESSAGE;
+  // Over-limit uses the same trimmed code-point count as the counter (#326).
+  const nameOver = overLimitMessage("name", values.name);
+  if (errors.name === undefined && nameOver !== undefined) errors.name = nameOver;
+  const promptOver = overLimitMessage("prompt", values.prompt);
+  if (errors.prompt === undefined && promptOver !== undefined) errors.prompt = promptOver;
+  const descriptionOver = overLimitMessage("firstSessionDescription", values.description);
+  if (descriptionOver !== undefined) errors.firstSessionDescription = descriptionOver;
   return errors;
 }
 
@@ -208,7 +234,7 @@ export function parseTopicConflict(body: unknown): TopicConflictError | null {
 
 /**
  * The POST body: name and prompt trimmed; the description trimmed and sent as
- * null when empty (the server does not trim it). Call only after
+ * null when empty (the server trims all three too). Call only after
  * validateAddForm has passed.
  */
 export function buildAddTopicRequest(values: AddFormValues): AddCustomTopicRequest {

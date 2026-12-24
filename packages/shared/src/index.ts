@@ -148,3 +148,5 @@ export {
   TOPIC_WRITE_RATE_LIMIT_UNAVAILABLE_MESSAGE,
 } from "./types/topic-write-rate-limit.js";
 export type { TopicWriteRateLimitCode } from "./types/topic-write-rate-limit.js";
+export { TEAM_TOPIC_LIMITS, TEMPLATE_TOPIC_LIMITS, codePointLength, exceedsLimit } from "./types/topic-limits.js";
+export type { TopicTextLimits } from "./types/topic-limits.js";

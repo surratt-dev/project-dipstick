@@ -673,6 +673,35 @@ describe("POST .../topics/restore-defaults", () => {
       expect(over.res.json().restored[0]).toMatchObject({ wordingSource: "team_copy", changedFields: [] });
     });
 
+    it("#326: an 800-code-point template description restores exactly (bulk), not anomalous", async () => {
+      const desc = "\u{1F600}".repeat(800);
+      const { res, calls } = await run({
+        archived: [linked("a", "Pawns", 1, T1)],
+        template: [tplRow(T1, { first_session_description: desc })],
+      });
+      expect(res.json().restored[0]).toMatchObject({ wordingSource: "current_default" });
+      expect(updateOf(calls).params[4]).toEqual([desc]);
+    });
+
+    it("#326: padded template name/prompt are written trimmed (bulk) and trimmed-equal fields are unchanged", async () => {
+      const { res, calls } = await run({
+        archived: [linked("a", "Pawns", 1, T1)],
+        template: [tplRow(T1, { name: "  Delivery ", prompt: " new prompt ", first_session_description: "old desc" })],
+      });
+      expect(res.json().restored[0]).toMatchObject({ name: "Delivery", changedFields: ["name", "prompt"], wordingSource: "current_default" });
+      const u = updateOf(calls);
+      expect(u.params[2]).toEqual(["Delivery"]);
+      expect(u.params[3]).toEqual(["new prompt"]);
+    });
+
+    it("#326: a 400-emoji template prompt and a 60-emoji name are not anomalous (bulk)", async () => {
+      const { res } = await run({
+        archived: [linked("a", "Pawns", 1, T1)],
+        template: [tplRow(T1, { name: "\u{1F600}".repeat(60), prompt: "\u{1F600}".repeat(400) })],
+      });
+      expect(res.json().restored[0]).toMatchObject({ wordingSource: "current_default" });
+    });
+
     it("no template query when no archived default is linked", async () => {
       const { calls } = await run({ archived: [{ id: "a", name: "Unlinked", display_order: 1 }] });
       expect(calls.some((c) => /ANY\(\$1\)/.test(c.sql))).toBe(false);
@@ -709,6 +738,56 @@ describe("POST .../topics/restore-defaults", () => {
       mockTx({ archived, template: new Error("boom") });
       await (await buildLoggingApp()).inject({ method: "POST", url: URL });
       const seen = JSON.stringify([logged, mockEmitAuditEvent.mock.calls]);
+      for (const seed of SEEDS) expect(seen).not.toContain(seed);
+    });
+
+    // #326 F1: route-level pin. Distinctive name, prompt AND description in the
+    // template rows; every log level and every audit_log INSERT parameter is
+    // scanned for them, on the success path and the anomalous-template path.
+    it("#326 restore leaks no template text into logs or audit_log INSERT params", async () => {
+      const SEEDS = ["LEAK-NAME-Q", "LEAK-PROMPT-Q", "LEAK-DESC-Q"];
+      const logged: unknown[] = [];
+      const buildLoggingApp = async () => {
+        const app = Fastify();
+        app.decorateRequest("session", null);
+        app.addHook("onRequest", async (request) => {
+          (request as unknown as Record<string, unknown>).session = { userId: "facilitator-1" };
+          const log = Object.create(request.log) as typeof request.log;
+          for (const level of ["trace", "debug", "info", "warn", "error", "fatal"] as const) {
+            (log as unknown as Record<string, unknown>)[level] = (...a: unknown[]) => logged.push(a);
+          }
+          request.log = log;
+        });
+        app.register(topicRoutes);
+        await app.ready();
+        return app;
+      };
+      const txs: Array<{ calls: Array<{ sql: string; params: unknown[] }> }> = [];
+      // success: wording changed, so changed_fields is exercised
+      mockPassGates();
+      txs.push(
+        mockTx({
+          archived: [linked("a", "Old", 1, T1)],
+          template: [tplRow(T1, { name: SEEDS[0]!, prompt: SEEDS[1]!, first_session_description: SEEDS[2]! })],
+        }),
+      );
+      const ok = await (await buildLoggingApp()).inject({ method: "POST", url: URL });
+      expect(ok.json().restored[0]).toMatchObject({ wordingSource: "current_default" });
+      // anomalous: template name over the team limit, so the route warns
+      mockPassGates();
+      txs.push(
+        mockTx({
+          archived: [linked("b", "Old", 1, T1)],
+          template: [tplRow(T1, { name: SEEDS[0]! + "x".repeat(120), prompt: SEEDS[1]!, first_session_description: SEEDS[2]! })],
+        }),
+      );
+      const bad = await (await buildLoggingApp()).inject({ method: "POST", url: URL });
+      expect(bad.json().restored[0]).toMatchObject({ wordingSource: "team_copy" });
+
+      const audits = txs.flatMap((t) => t.calls).filter((c) => /INSERT INTO audit_log/.test(c.sql));
+      expect(audits).toHaveLength(2); // non-vacuous: both paths wrote an audit row
+      expect(logged.length).toBeGreaterThan(0); // the anomaly warn was captured
+      const seen = JSON.stringify([logged, audits.map((c) => c.params), mockEmitAuditEvent.mock.calls]);
       for (const seed of SEEDS) expect(seen).not.toContain(seed);
     });
 

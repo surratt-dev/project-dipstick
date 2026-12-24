@@ -227,9 +227,10 @@ describe("the add form's fields", () => {
     expect(field.prompt()).toHaveAttribute("aria-required", "true");
     expect(within(form).getByText("Vote type")).toBeInTheDocument();
     expect(field.description()).not.toHaveAttribute("aria-required");
-    expect(field.name()).toHaveAttribute("maxLength", "100");
-    expect(field.prompt()).toHaveAttribute("maxLength", "500");
-    expect(field.description()).toHaveAttribute("maxLength", "500");
+    // maxLength is 2 x the limit (UTF-16 safety bound; limits are in code points, #326).
+    expect(field.name()).toHaveAttribute("maxLength", "200");
+    expect(field.prompt()).toHaveAttribute("maxLength", "1000");
+    expect(field.description()).toHaveAttribute("maxLength", "1600");
 
     // Field order: Name, Prompt, Vote type, Description.
     const order = [field.name(), field.prompt(), field.vote("finger"), field.description()];
@@ -953,7 +954,7 @@ describe("a failed add", () => {
 
   it.each([
     ["name", "Enter a topic name of up to 100 characters."],
-    ["firstSessionDescription", "Keep the description to 500 characters or fewer."],
+    ["firstSessionDescription", "Keep the description to 800 characters or fewer."],
   ])("a 422 on %s shows the screen's message", async (fieldName, message) => {
     installFetch({ adds: [envelope(422, "VALIDATION_FAILED", "developer text", fieldName)] });
     await renderPage();
@@ -1232,5 +1233,118 @@ describe("Submit is gated by other busy states", () => {
 
     expect(screen.queryByTestId("add-topic-form")).not.toBeInTheDocument();
     expect(addPosts(fetch)).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// reconcile-topic-text-limits (#326): code-point limits, counters, over-limit
+// blocking, and the request shape.
+// ---------------------------------------------------------------------------
+describe("add form text limits (#326)", () => {
+  const emoji = (n: number) => "\u{1F600}".repeat(n);
+
+  it("description counter appears at 80% of 800 and reads 'n / 800'; none at 79%", async () => {
+    installFetch();
+    await renderPage();
+    openForm();
+    fill({ description: "d".repeat(639) });
+    expect(screen.queryByTestId("add-topic-description-counter")).not.toBeInTheDocument();
+    fill({ description: "d".repeat(640) });
+    expect(screen.getByTestId("add-topic-description-counter")).toHaveTextContent("640 / 800");
+  });
+
+  it("counts code points after trim: 800 emoji read 800 / 800 in normal styling; trailing spaces are not counted", async () => {
+    installFetch();
+    await renderPage();
+    openForm();
+    fill({ description: emoji(800) + "   " });
+    const counter = screen.getByTestId("add-topic-description-counter");
+    expect(counter).toHaveTextContent("800 / 800");
+    expect(screen.queryByTestId("add-topic-description-error")).not.toBeInTheDocument();
+    expect(counter).toHaveStyle({ color: "#616161" });
+    expect(field.description()).toHaveValue(emoji(800) + "   ");
+  });
+
+  it("800 emoji are accepted uncut and submit", async () => {
+    installFetch({ adds: [created()], gets: [mockFetchResponse(makeTopics()), mockFetchResponse(withNewTopic())] });
+    await renderPage();
+    openForm();
+    fill({ ...VALID, description: emoji(800) });
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(addPosts(fetchMock())).toHaveLength(1));
+    const body = JSON.parse(String(addPosts(fetchMock())[0]![1]!.body));
+    expect(body.firstSessionDescription).toBe(emoji(800));
+  });
+
+  it("801 characters shows the inline error stating the limit and blocks submit; the value is unchanged", async () => {
+    installFetch();
+    await renderPage();
+    openForm();
+    fill({ ...VALID, description: "d".repeat(801) });
+    expect(screen.getByTestId("add-topic-description-error")).toHaveTextContent("800 characters or fewer");
+    expect(screen.getByTestId("add-topic-description-counter")).toHaveTextContent("801 / 800");
+    fireEvent.click(submitButton());
+    expect(addPosts(fetchMock())).toHaveLength(0);
+    expect(field.description()).toHaveFocus();
+    expect(field.description()).toHaveValue("d".repeat(801));
+  });
+
+  it("Name 101 and Prompt 501 block submit", async () => {
+    installFetch();
+    await renderPage();
+    openForm();
+    fill({ ...VALID, name: "n".repeat(101) });
+    expect(screen.getByTestId("add-topic-name-error")).toHaveTextContent("Enter a topic name of up to 100 characters.");
+    fireEvent.click(submitButton());
+    expect(addPosts(fetchMock())).toHaveLength(0);
+    fill({ name: "n".repeat(100), prompt: "p".repeat(501) });
+    expect(screen.getByTestId("add-topic-prompt-error")).toHaveTextContent("Enter a prompt of up to 500 characters.");
+    fireEvent.click(submitButton());
+    expect(addPosts(fetchMock())).toHaveLength(0);
+  });
+
+  it("Name typed to 150 is kept, shows the counter and an error, and blocks submit", async () => {
+    installFetch();
+    await renderPage();
+    openForm();
+    fill({ ...VALID, name: "n".repeat(150) });
+    expect(field.name()).toHaveValue("n".repeat(150));
+    expect(screen.getByTestId("add-topic-name-counter")).toHaveTextContent("150 / 100");
+    expect(screen.getByTestId("add-topic-name-counter")).toHaveStyle({ color: "#b71c1c" });
+    expect(screen.getByTestId("add-topic-name-error")).toHaveTextContent("Enter a topic name of up to 100 characters.");
+    fireEvent.click(submitButton());
+    expect(addPosts(fetchMock())).toHaveLength(0);
+  });
+
+  it("focus moves to the first failing field in form order (Name before Prompt) and values are unchanged", async () => {
+    installFetch();
+    await renderPage();
+    openForm();
+    fill({ name: "n".repeat(101), prompt: "p".repeat(501), vote: "roman" });
+    fireEvent.click(submitButton());
+    expect(field.name()).toHaveFocus();
+    expect(field.name()).toHaveValue("n".repeat(101));
+    expect(field.prompt()).toHaveValue("p".repeat(501));
+  });
+
+  it("a server 422 on the description shows the client copy (800), never the server message", async () => {
+    installFetch({ adds: [envelope(422, "VALIDATION_FAILED", "server developer text", "firstSessionDescription")] });
+    await renderPage();
+    openForm();
+    fill(VALID);
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(screen.getByText("Keep the description to 800 characters or fewer.")).toBeInTheDocument());
+    expect(screen.queryByText("server developer text")).not.toBeInTheDocument();
+  });
+
+  it("the request carries trimmed name/prompt and a whitespace-only description as null", async () => {
+    installFetch({ adds: [created()], gets: [mockFetchResponse(makeTopics()), mockFetchResponse(withNewTopic())] });
+    await renderPage();
+    openForm();
+    fill({ name: "  Partner Integration  ", prompt: "  Prompt  ", vote: "roman", description: "    " });
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(addPosts(fetchMock())).toHaveLength(1));
+    const body = JSON.parse(String(addPosts(fetchMock())[0]![1]!.body));
+    expect(body).toMatchObject({ name: "Partner Integration", prompt: "Prompt", firstSessionDescription: null });
   });
 });

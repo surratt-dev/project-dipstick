@@ -51,6 +51,11 @@ import { isCanonicalUuid } from "./uuid.js";
 // ---------------------------------------------------------------------------
 
 const BASE = "/api/v1/admin/default-topics";
+// SIZING DEPENDENCY (#326): a maximal template body (60/400/800 astral code
+// points, JSON-escaped) is ~15.1 KB, leaving ~1 KB of headroom. The test
+// "#326 D7: a maximal all-astral ... body" in admin-default-topics.test.ts
+// guards it; adding a field to the admin body, or raising a template limit,
+// means re-checking that test and likely raising this.
 const BODY_LIMIT = 16 * 1024;
 
 /**

@@ -54,6 +54,16 @@ describe("validateAddForm / firstErrorField", () => {
     expect(firstErrorField(errors)).toBe("voteType");
   });
 
+  it("#326: over-limit values report an error using the code-point count after trim", () => {
+    const ok = values({ name: "😀".repeat(100) + "  ", prompt: "😀".repeat(500), description: "😀".repeat(800), voteType: "finger" });
+    expect(validateAddForm(ok)).toEqual({});
+    const over = validateAddForm(values({ name: "n".repeat(101), prompt: "p".repeat(501), description: "d".repeat(801), voteType: "finger" }));
+    expect(over.name).toBe("Enter a topic name of up to 100 characters.");
+    expect(over.prompt).toBe("Enter a prompt of up to 500 characters.");
+    expect(over.firstSessionDescription).toBe("Keep the description to 800 characters or fewer.");
+    expect(firstErrorField(over)).toBe("name");
+  });
+
   it("a complete form has no errors; the description is optional", () => {
     expect(validateAddForm(values({ name: "A", prompt: "B", voteType: "finger" }))).toEqual({});
     expect(firstErrorField({})).toBeNull();
@@ -181,7 +191,7 @@ describe("fieldErrorForServerField", () => {
     ["name", "Enter a topic name of up to 100 characters."],
     ["prompt", "Enter a prompt of up to 500 characters."],
     ["voteType", "Choose a vote type."],
-    ["firstSessionDescription", "Keep the description to 500 characters or fewer."],
+    ["firstSessionDescription", "Keep the description to 800 characters or fewer."],
   ])("maps %s to the screen's own message", (field, message) => {
     expect(fieldErrorForServerField(field)).toEqual({ field, message });
   });

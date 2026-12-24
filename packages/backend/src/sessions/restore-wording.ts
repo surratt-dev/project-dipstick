@@ -1,6 +1,6 @@
 import type { RestoreChangedField, RestoreWordingSource } from "@dipstick/shared";
 import { DEFAULT_TOPICS_TEAM_ID } from "./default-topics.js";
-import { firstInvalidTemplateField } from "./topic-field-validation.js";
+import { firstInvalidTopicField } from "./topic-field-validation.js";
 
 // ---------------------------------------------------------------------------
 // Restore at the current default wording
@@ -45,7 +45,7 @@ export interface TemplateWordingRow {
  *  retired_or_missing linked, but the template row is archived, absent, or not
  *                   in the template team (including another real team's id).
  *  anomalous        linked to an active template row that fails the template-side
- *                   limits (name/prompt as team Add, description 800): unusable, restores the team copy.
+ *                   limits (the team Add rules, code points): unusable, restores the team copy.
  *  unlinked         is_default with no template_topic_id: team copy, no name match.
  *  custom           not a default: the template is never consulted.
  */
@@ -96,7 +96,7 @@ export function classifyRestoreRows(
     const tpl = byId.get(row.template_topic_id);
     if (!tpl) return teamCopy(row, "retired_or_missing");
 
-    const invalid = firstInvalidTemplateField({
+    const invalid = firstInvalidTopicField({
       name: tpl.name,
       prompt: tpl.prompt,
       firstSessionDescription: tpl.first_session_description,
@@ -109,16 +109,19 @@ export function classifyRestoreRows(
     }
 
     const changedFields: RestoreChangedField[] = [];
-    if (tpl.name !== row.name) changedFields.push("name");
-    if (tpl.prompt !== row.prompt) changedFields.push("prompt");
+    // Name and prompt are written trimmed (#326 D5), so compare the trimmed template value.
+    const appliedName = tpl.name.trim();
+    const appliedPrompt = tpl.prompt.trim();
+    if (appliedName !== row.name) changedFields.push("name");
+    if (appliedPrompt !== row.prompt) changedFields.push("prompt");
     if (descriptionsDiffer(tpl.first_session_description, row.first_session_description)) {
       changedFields.push("firstSessionDescription");
     }
     return {
       id: row.id,
       wordingClass: "current_default",
-      appliedName: tpl.name,
-      appliedPrompt: tpl.prompt,
+      appliedName,
+      appliedPrompt,
       appliedDescription: tpl.first_session_description,
       changedFields,
       wordingSource: "current_default",

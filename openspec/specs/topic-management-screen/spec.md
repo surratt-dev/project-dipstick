@@ -17,7 +17,6 @@ This spec does NOT cover: the server-side authorization model or response contra
 ## Requirements
 
 ### Requirement: The Topic Management screen displays a team's active topics with their configuration and a remove action
-
 The application SHALL provide a Topic Management screen, reachable at a per-team route, that displays the team's active topics in their current display order. Each row SHALL show the topic's prompt, vote type, and description (matching the existing View Active Topic Configuration acceptance criteria), and SHALL provide a "Remove" action. The screen SHALL be accessible only to a caller whom TOPIC-002 admits: an authenticated facilitator eligible under the standing, org-wide facilitator model, or any application administrator, whatever their membership on the team (#208). An ineligible caller SHALL see a clear access-denied state rather than the topic list.
 
 When the screen's initial load of TOPIC-002 answers `403`, the access-denied state SHALL show the response's `error.message` when the body is a standard error envelope that carries one. Otherwise, including when the body is not JSON or is empty, it SHALL show "You do not have access to this team's topic management." A `403` SHALL NOT be reported as a network error. In either case the screen SHALL show no topic list, no "Our team's definition" block, and no write control. A facilitator who is a member of the team therefore reads "A facilitator cannot view topic management for a team they are a member of." and not a generic denial that looks like a fault.
@@ -63,7 +62,6 @@ When the screen's initial load of TOPIC-002 answers `403`, the access-denied sta
 - **AND** no definition add, edit, or clear control is shown
 
 ### Requirement: Removing a topic always shows a confirmation naming both the team and the topic before any write occurs
-
 Selecting "Remove" on a topic SHALL always display a confirmation step, before any request is sent to the server, that names both the specific topic and the specific team, and states that the topic's historical data will be retained and remains visible in trend views. No archive request SHALL be sent until the facilitator explicitly confirms.
 
 #### Scenario: The confirmation names both the topic and the team
@@ -80,7 +78,6 @@ Selecting "Remove" on a topic SHALL always display a confirmation step, before a
 - **AND** the topic remains active and visible in the active topic list
 
 ### Requirement: A topic with open action items escalates the confirmation in place, with a drill-down list, rather than opening a second dialog
-
 When the server responds to the initial archive request with `requiresConfirmation: true`, the same confirmation dialog SHALL replace its content in place with a specific warning identifying the number of open action items, plain-language wording describing the consequence (that the items will stay open but nothing will remind anyone about them going forward), and an inline, view-only list of the open action items' descriptions — without navigating away from the dialog. The facilitator SHALL be able to confirm a second time to proceed with the archive, sending the request with `confirm=true`.
 
 #### Scenario: A topic with open action items shows the specific warning in the same dialog
@@ -99,7 +96,6 @@ When the server responds to the initial archive request with `requiresConfirmati
 - **AND** the escalated warning is never shown
 
 ### Requirement: A hard block on removing a team's last active topic is surfaced as a clear, specific message
-
 When the server rejects an archive request because it would leave the team with zero active topics, the screen SHALL display a clear, specific explanation — not a generic error — and SHALL NOT archive the topic.
 
 #### Scenario: Attempting to remove the last active topic shows a specific explanation
@@ -108,7 +104,6 @@ When the server rejects an archive request because it would leave the team with 
 - **AND** the topic remains in the active topic list
 
 ### Requirement: The archived-topics view shows who archived each topic and when
-
 The Topic Management screen SHALL provide access to a list of the team's archived topics, and SHALL show, for each, when it was archived and by whom.
 
 #### Scenario: An archived topic's entry shows who archived it and when
@@ -121,7 +116,6 @@ The Topic Management screen SHALL provide access to a list of the team's archive
 - **THEN** the facilitator can determine who archived each topic and when directly from the screen, without consulting any other system or person
 
 ### Requirement: The archived-topics view provides a restore action per topic, with a confirmation naming both the team and the topic
-
 Each entry in the Topic Management screen's archived-topics view SHALL provide a "Restore" action. Selecting it SHALL always display a confirmation step, before any request is sent to the server, that names both the specific topic and the specific team, and states that the topic's historical data will be restored. No restore request SHALL be sent until the facilitator explicitly confirms. Unlike the remove-confirmation flow, this confirmation is a single step — there is no escalation branch, since restoring a topic never requires the additional warning the last-active-topic or open-action-item conditions produce for removal.
 
 This confirmation copy does not state that a gap will become visible in trend views — that signal is scoped to a separate, deferred change and is not shipped by this capability. The copy is expected to be revisited when that follow-up change ships.
@@ -149,7 +143,6 @@ This confirmation copy does not state that a gap will become visible in trend vi
 - **AND** the topic appears in the active topic list
 
 ### Requirement: A restore rejected for an active name conflict is explained at the row and changes nothing
-
 When a single-restore request is answered `409` with `TOPIC_NAME_ACTIVE`, the screen SHALL show a persistent inline message at the archived row (not a transient toast), announced to assistive technology, with the exact text `Not restored. An active topic with this name already exists: "<conflictingName>". Nothing was changed. Archive the active topic first if you want to restore this one.` (`a topic with no name` replaces the quoted name when `conflictingName` is empty). The row SHALL remain under Archived without a reload. The message SHALL NOT assume the reader belongs to the team. It persists (no timer) and SHALL clear only on: the next restore attempt on that row, a successful archive of any topic in the team (the refetched list replaces the row state), or a page reload. There is no separate Dismiss control. The message shares the phrase "an active topic with this name already exists" with the Add blocking message and does not share it with the locked-team message. The text is client-owned (the server `message` is not displayed), `conflictingName` is rendered as text only (never as HTML), and the screen SHALL branch on `code`, never on a bare `409`; the same holds for the bulk restore caller, whose skip report keeps the reason `NAME_ACTIVE`. After the facilitator archives the active topic, the same restore SHALL succeed.
 
 #### Scenario: Restore of a name-conflicting topic
@@ -166,7 +159,6 @@ When a single-restore request is answered `409` with `TOPIC_NAME_ACTIVE`, the sc
 - **THEN** the locked-team message is shown, not the name-conflict message
 
 ### Requirement: No removed-topics list is empty-hidden, and re-adding is unavailable when none exist
-
 When a team has zero archived topics, the archived-topics view SHALL communicate this clearly (an explicit empty-state message) rather than hiding the section or leaving it ambiguous, and no restore action SHALL be shown.
 
 #### Scenario: A team with no archived topics shows a clear empty state
@@ -175,7 +167,6 @@ When a team has zero archived topics, the archived-topics view SHALL communicate
 - **AND** no restore action is shown
 
 ### Requirement: The Topic Management screen has a discoverable nav entry point from the team page
-
 The team page SHALL provide a visible, discoverable link or tab to the Topic Management screen for any facilitator eligible to view it, alongside the existing team-management navigation. The server is the only gate for the screen. The team page SHALL NOT hide the link based on a client-side guess about the caller's role or membership. Every application administrator, including one who is the team's engineering manager, sees the link, and following it lands on the screen.
 
 #### Scenario: A facilitator can navigate to Topic Management from the team page
@@ -188,7 +179,6 @@ The team page SHALL provide a visible, discoverable link or tab to the Topic Man
 - **AND** the Topic Management screen shows the team's topics
 
 ### Requirement: Active topic rows show their 1-based position and provide move controls on an unlocked team
-
 On an unlocked team with at least two active topics, each active topic row SHALL display its 1-based position number, computed from the row's place in the displayed list and not from the stored `displayOrder` value (which may have gaps), and SHALL provide four reorder buttons: Move to top, Move up, Move down, and Move to bottom. Each button SHALL have an accessible name that includes the topic name. The first row's Move to top and Move up buttons, and the last row's Move down and Move to bottom buttons, SHALL be rendered disabled, not hidden. The reorder controls SHALL be hidden entirely when the team is locked, matching the locked treatment that already hides Remove, and when the team has fewer than two active topics. Reorder SHALL be offered only on this screen and never on the live-session facilitator surface. The screen SHALL NOT offer any automatic ordering (for example, by score or flag). These buttons are the non-pointer reorder control required by the Reorder Topics use case's tablet note. Drag-and-drop is not provided in this change.
 
 #### Scenario: Each active row shows its position and four move buttons
@@ -214,7 +204,6 @@ On an unlocked team with at least two active topics, each active topic row SHALL
 - **THEN** no reorder buttons are shown
 
 ### Requirement: Moves update a local draft immediately, and nothing is persisted until the facilitator saves
-
 Each move SHALL immediately update the displayed order and position numbers without contacting the server. The draft SHALL be considered unsaved ("dirty") if and only if it differs from the last saved order. Whenever reorder controls are shown, the screen SHALL show a Save order / Discard bar below the active list. While the draft is clean, the bar SHALL sit in normal flow below the list with Save order and Discard both disabled. While the draft is dirty, the bar SHALL remain within the viewport (sticky to the bottom edge) when the active list is scrolled to its last row, at viewport widths down to 768px. Discard SHALL revert the displayed order to the last saved order immediately, with no confirmation. A successful save SHALL send the full ordered list of active topic IDs in a single `PUT /api/v1/teams/:teamId/topics/order` request and SHALL show a non-modal confirmation in a `role="status"` region. The confirmation SHALL remain until the facilitator's next move, next save, or departure from the screen, and SHALL NOT be dismissed on a timer.
 
 #### Scenario: A move is shown immediately and sends no request
@@ -247,7 +236,6 @@ Each move SHALL immediately update the displayed order and position numbers with
 - **AND** the text remains until the facilitator's next move
 
 ### Requirement: The screen states that order changes apply only to sessions created after saving
-
 A session's topic order is fixed at room open (see `session-topic-lifecycle`), so the screen's copy SHALL refer to sessions being opened, not created. (The requirement title keeps its original wording for continuity.) The screen SHALL display, near the active-topic list whenever reorder controls are shown, the fixed text: "Order changes apply to sessions opened after you save. Sessions already open keep their order." When a save succeeds and the response's `openSessionCreatedAt` (the open session's room-open time) is non-null, the save confirmation SHALL read "Order saved. The session opened on {date} keeps its original order." in place of "Order saved.", where `{date}` is `openSessionCreatedAt` rendered as a local date in the form "Sep 30, 2026". Only one confirmation message SHALL be shown.
 
 #### Scenario: The pinned copy is shown with the reorder controls
@@ -260,7 +248,6 @@ A session's topic order is fixed at room open (see `session-topic-lifecycle`), s
 - **AND** the plain "Order saved." message is not also shown
 
 ### Requirement: Remove and Restore are disabled while the order draft has unsaved changes
-
 While the order draft is dirty, or while a save is in flight, every active row's Remove action and every archived row's Restore action SHALL be disabled, and the screen SHALL show the reason "Save or discard your order changes first." Both actions SHALL be re-enabled after a successful Save, a Discard, or a Reload. This rule is what prevents the page's own post-Remove/Restore refetch from overwriting an unsaved draft.
 
 #### Scenario: Unsaved order changes disable Remove and Restore with a reason
@@ -273,7 +260,6 @@ While the order draft is dirty, or while a save is in flight, every active row's
 - **THEN** Remove and Restore are enabled
 
 ### Requirement: Reorder controls are disabled while a Remove or Restore dialog is open and while a save is in flight
-
 While a Remove or Restore confirmation dialog is open or its request is in flight, every move button, Save order, and Discard SHALL be disabled, so that no draft can be started against a list that is about to change. While a save request is in flight, every move button, Save order, and Discard SHALL be disabled, so that no move made during the request can be overwritten by its response.
 
 #### Scenario: An open Remove dialog disables reordering
@@ -285,7 +271,6 @@ While a Remove or Restore confirmation dialog is open or its request is in fligh
 - **THEN** every move button, Save order, and Discard are disabled
 
 ### Requirement: Closing or refreshing the tab with an unsaved order draft triggers the browser's leave-page prompt; in-app navigation discards the draft
-
 While the draft is dirty, closing or refreshing the browser tab SHALL trigger the browser's native `beforeunload` prompt. No `beforeunload` prompt SHALL be requested when the draft is clean. Navigation away from the screen within the application, whether by activating a link or control or by browser Back/Forward, SHALL NOT be intercepted in this change. It SHALL discard the unsaved draft, as the Reorder Topics use case's "reorders but does not save before navigating away" alternate flow describes, and returning to the screen SHALL show the last saved order.
 
 #### Scenario: A dirty draft registers a beforeunload prompt
@@ -299,7 +284,6 @@ While the draft is dirty, closing or refreshing the browser tab SHALL trigger th
 - **AND** on return, the displayed order equals the last saved order
 
 ### Requirement: A stale save is explained and resolved by reloading; every other save failure keeps the draft for retry
-
 If the save fails with `409 TOPIC_ORDER_STALE`, the screen SHALL show "The topic list was changed elsewhere since you opened this page." with a Reload button, and SHALL keep the draft displayed until the facilitator selects Reload or Discard. While that message is displayed, Save order and every move button SHALL be disabled. Reload and Discard SHALL each refetch the team's topics and replace both the draft and the saved order with the server's current order, leaving the draft clean. If that refetch fails, the screen SHALL remain in the stale state with the draft displayed, SHALL show "Unable to reload topics." in the save-error alert, and SHALL keep Reload enabled; it SHALL NOT replace the screen with the page-level load error.
 
 If the save fails for any other reason (any other non-2xx status, including `409 TOPIC_CUSTOMIZATION_LOCKED`, `403`, `404`, `422`, and `5xx`, or a network error), the screen SHALL show, in a `role="alert"` save-error region beside the Save order bar (never the page-level error that replaces the whole screen), the response's `error.message` when one is present and otherwise "Unable to save the topic order." It SHALL keep the draft displayed and marked unsaved, SHALL leave Save order enabled, and SHALL NOT retry automatically. The facilitator's next move SHALL clear the save-error message, because it no longer describes a pending attempt.
@@ -336,7 +320,6 @@ If the save fails for any other reason (any other non-2xx status, including `409
 - **AND** the draft remains displayed and marked unsaved
 
 ### Requirement: Reorder moves keep keyboard focus and are announced to assistive technology
-
 After a move, keyboard focus SHALL stay on the corresponding control of the moved topic's row at its new position. If that control is now disabled because the row reached a boundary, focus SHALL move to the nearest enabled move control in the same row. Each move SHALL be announced through an `aria-live` region in the form "<topic name> moved to position <n> of <N>".
 
 #### Scenario: A move is announced and focus follows the moved row
@@ -349,7 +332,6 @@ After a move, keyboard focus SHALL stay on the corresponding control of the move
 - **THEN** keyboard focus is on an enabled move button in that topic's row, now at position 1
 
 ### Requirement: Each topic row shows the team's definition, labelled "Our team's definition", above the description
-
 On the Topic Management screen, an active **or archived** topic row whose `teamAnnotation` is non-null SHALL display it under the label "Our team's definition", positioned above the topic's description, with one muted provenance line in the same visual style as the archived/restored metadata. Archived rows SHALL display the definition read-only, with no add, edit, or clear control, so the facilitator can see what will return on restore. The user-facing label SHALL be "Our team's definition" everywhere on the screen; the word "annotation" SHALL NOT appear in user-facing copy. Text SHALL render as plain text with line breaks preserved.
 
 The provenance line SHALL be rendered as follows, with `{date}` formatted from `annotationUpdatedAt` by the screen's existing `en-US` month-short/day/year formatter (for example, "Sep 30, 2026"):
@@ -390,7 +372,6 @@ After a clear, no definition and no provenance line are shown; who cleared the d
 - **THEN** the row shows two lines, and the second line contains the literal text `<b>bold</b>`
 
 ### Requirement: An eligible facilitator can add, edit, or clear the team's definition inline
-
 When the team is unlocked and `canEditAnnotations` is true, each active row SHALL offer "Add team definition" (when null) or "Edit" (when non-null). The editor SHALL open inline in the row, and only one editor SHALL be open at a time. Selecting "Add team definition" or "Edit" on another row SHALL close the open editor if it has no unsaved changes and open the new one; if the open editor has unsaved changes, the new editor SHALL NOT open, the open editor SHALL keep its text, focus SHALL move to the open editor's text field, and the open editor SHALL show "Save or cancel this definition first."
 
 The editor SHALL be a multi-line text field with `maxlength=500`, programmatically labelled "Our team's definition" (so it is findable by its accessible label), with the helper text associated to it by `aria-describedby`. The helper text SHALL read exactly: "What this topic means for this team, in the team's words. Not for notes about people or how to vote." The editor SHALL show the currently saved text and its provenance while editing and a live `n / 500` counter measured in UTF-16 code units of the normalized value. When the field's raw value holds 500 units (the limit `maxlength` enforces, which can be reached while the normalized counter still shows fewer because of trailing whitespace), the counter SHALL be visually distinguished and accompanied by the text "500 character limit reached.", announced through an `aria-live="polite"` region, so a paste that the field truncates is never silent. Esc or Cancel SHALL restore the saved text and close the editor without a prompt.
@@ -435,7 +416,6 @@ The editor SHALL be a multi-line text field with `maxlength=500`, programmatical
 - **AND** its accessible description is "What this topic means for this team, in the team's words. Not for notes about people or how to vote."
 
 ### Requirement: Saving confirms its effective scope; clearing asks first, overwriting does not, unchanged text sends nothing
-
 A save whose normalized text equals the saved value (an empty value equals null) SHALL close the editor without sending a request and without showing any confirmation. A save that would change a non-null definition to an empty normalized value (including text that is only whitespace) SHALL first show an inline (non-modal) confirmation reading "Remove this team's definition? This can't be undone." with "Remove" and "Cancel" actions; no request SHALL be sent until "Remove" is chosen. Choosing "Cancel" on that confirmation SHALL return to the editor with its current text, and no request SHALL be sent. A save that replaces one non-empty definition with different non-empty text SHALL NOT ask for confirmation.
 
 A successful save that sent a request SHALL show "Saved. Sessions that already exist keep the previous definition." in a `role="status"` element within that row. The message SHALL remain until the next action on that row (opening its editor, removing it) or until another definition save on the screen succeeds, whichever comes first. It has no timeout, matching the reorder "Order saved." confirmation.
@@ -463,7 +443,6 @@ A successful save that sent a request SHALL show "Saved. Sessions that already e
 - **AND** on success "Saved. Sessions that already exist keep the previous definition." is shown in a `role="status"` element in that row
 
 ### Requirement: A failed save keeps the facilitator's text
-
 When a TOPIC-007 request fails for any reason (including `403`, `404`, `409`, `422`, `5xx`, or network failure), the editor SHALL remain open with the facilitator's text intact and SHALL display the server's `error.message`, or "Unable to save the team's definition." when none is available. The row's displayed saved definition SHALL be unchanged. When the failure is `404 TOPIC_NOT_FOUND` or `422 TOPIC_ALREADY_ARCHIVED` (the topic was removed by someone else), the screen SHALL re-fetch TOPIC-002 when that editor is closed, so the facilitator can copy their text before the row leaves the active list. That re-fetch SHALL run however the editor closes (Cancel, Esc, opening another row's editor, or closing automatically when a Remove/Restore confirmation opens or a move begins), and SHALL still run after a retried save from that editor fails for any reason.
 
 #### Scenario: A server error leaves the text in the editor
@@ -487,7 +466,6 @@ When a TOPIC-007 request fails for any reason (including `403`, `404`, `409`, `4
 - **THEN** the editor closes, the remove confirmation opens, and the screen re-fetches TOPIC-002
 
 ### Requirement: Unsaved definition text arms the existing leave-page prompt
-
 While any definition editor holds unsaved changes, closing or refreshing the tab SHALL trigger the browser's `beforeunload` prompt, using the screen's existing guard. In-app navigation is not intercepted, consistent with the screen's existing reorder-draft behavior.
 
 #### Scenario: Refreshing with an unsaved definition prompts
@@ -495,7 +473,6 @@ While any definition editor holds unsaved changes, closing or refreshing the tab
 - **THEN** the browser's leave-page prompt is triggered
 
 ### Requirement: Definition drafts and reorder drafts cannot destroy each other; Remove and Restore cannot destroy a definition draft
-
 While the reorder draft is dirty or saving, definition editing SHALL be disabled with the screen's existing "Save or discard your order changes first." reason. While any definition editor holds unsaved changes or is saving, the reorder (move) controls and **every** row's Remove and Restore controls SHALL be disabled with the reason "Save or cancel your definition changes first.", matching the reorder draft's own rule for Remove and Restore. An open editor with no unsaved changes SHALL close when a reorder move begins and when a Remove or Restore confirmation opens. While a Remove or Restore confirmation is open or submitting, the "Add team definition" and "Edit" controls on every row SHALL be disabled with the reason "Finish or cancel the open remove or restore first.", so that no editor can be opened behind the confirmation (whose post-success refetch could otherwise replace the screen and lose that editor's text). When the reorder draft is also dirty, the reorder reason takes precedence; when neither applies, the controls carry no disabled reason. If the row an editor belongs to leaves the active list (for example after a refetch), that editor SHALL close and SHALL NOT count as holding unsaved changes. A refetch the screen performs on its own behalf after a definition save failure SHALL report a failure inline and SHALL NOT replace the screen with a full-page error. Neither an unsaved reorder draft nor unsaved definition text SHALL be lost because of an action taken in the other.
 
 #### Scenario: Editing is disabled while the order draft is dirty
@@ -535,7 +512,6 @@ While the reorder draft is dirty or saving, definition editing SHALL be disabled
 - **THEN** the editor closes and the move is applied to the reorder draft
 
 ### Requirement: Definition editing is unavailable on a locked team and to administrators
-
 On a team whose `isCustomizationLocked` is true, the screen SHALL show no definition editing control. When `lockReason` is `"first_session"`, the existing lock notice SHALL read exactly: "Topics cannot be customized until this team completes its first session. Topics are shown read-only below. Team definitions can be added after the team's first session." When `lockReason` is `"canonical_defaults"`, the screen SHALL instead show the canonical-defaults notice (see "The canonical default topics are shown as a read-only reference"). When `canEditAnnotations` is false, the screen SHALL show existing definitions and provenance read-only and SHALL offer no add, edit, or clear control. TOPIC-002 already rejects every other caller (a facilitator who is a member of the team, an engineer, an engineering manager by global role), who never reaches this screen's topic list. So the complete truth table is:
 
 | Caller reaching TOPIC-002 | `canEditAnnotations` |
@@ -559,7 +535,6 @@ On a team whose `isCustomizationLocked` is true, the screen SHALL show no defini
 - **AND** no "Add team definition" or "Edit" control is shown
 
 ### Requirement: The add-custom-topic control appears only on an unlocked team for a caller who can add, with no disabled or teaser variant
-
 The screen SHALL render an "Add custom topic" control if and only if `isCustomizationLocked` is `false` **and** `canAddTopics` is `true` in the TOPIC-002 response. In every other case the screen SHALL render no add control at all: no disabled button, no placeholder, and no explanatory note. On a locked team the existing lock notice is the explanation. `canAddTopics` is `true` for every caller TOPIC-002 admits, standing facilitators and application administrators alike, so on an unlocked team an application administrator sees the same add control a facilitator does. This gating is a UX convenience; `POST /api/v1/teams/:teamId/topics` enforces authorization and the lock independently.
 
 Engineers and engineering managers never reach this screen (TOPIC-002 rejects them before it renders), so the use case's "Engineers cannot add topics" criterion is met by the existing access-denied state and its existing scenario "An ineligible caller sees an access-denied state, not the topic list".
@@ -581,8 +556,8 @@ Engineers and engineering managers never reach this screen (TOPIC-002 rejects th
 - **WHEN** an application administrator views a team whose `isCustomizationLocked` is `true`
 - **THEN** no "Add custom topic" control is present in the page, enabled or disabled
 - **AND** the existing lock notice is shown
-### Requirement: The add trigger sits in the Active Topics heading, which shows the active count, and the form opens inline
 
+### Requirement: The add trigger sits in the Active Topics heading, which shows the active count, and the form opens inline
 The Active Topics heading SHALL read "Active Topics (n)", where n is the number of active topics, matching the existing "Archived Topics (n)". When the add control is rendered and the active list is not empty, the trigger SHALL sit in the Active Topics heading row, beside the heading rather than inside it, so it is visible without scrolling past the list and the heading's accessible name remains "Active Topics (n)". Activating it SHALL open the add form inline directly under the heading, with no modal and no route change, and SHALL move focus to the Name field. Only one add form SHALL exist at a time, and the trigger SHALL be hidden while the form is open. When the form is opened from the empty state's "Add custom topic" action, the form SHALL take the place of the empty state's actions, and the empty-state message SHALL remain shown above it. Closing the form by Cancel or Discard SHALL return focus to the control that opened it: the heading trigger, or the empty state's "Add custom topic" action, which is shown again when the form closes. An open add form and its values SHALL NOT survive a change of team in the route; the screen for the new team starts with no add form open.
 
 #### Scenario: The heading shows the active count
@@ -615,18 +590,17 @@ The Active Topics heading SHALL read "Active Topics (n)", where n is the number 
 - **AND** focus is on the "Add custom topic" trigger
 
 ### Requirement: The add form collects name, prompt, vote type, and an optional description with copy that promises no in-session display
-
 The add form SHALL contain, in this order:
 
-- **Name** (required), helper text exactly "A short label for this screen and trend views.", `maxLength` 100.
-- **Prompt** (required), helper text exactly "The question you'll read aloud for people to vote on.", `maxLength` 500.
+- **Name** (required), helper text exactly "A short label for this screen and trend views." Limit 100 characters.
+- **Prompt** (required), helper text exactly "The question you'll read aloud for people to vote on." Limit 500 characters.
 - **Vote type** (required): a radio group with **no option selected by default**, preceded by the group helper text exactly "You can't change the vote type after the topic is created. Changing it later means removing this topic and adding a new one, which starts a new trend." Each option SHALL show its label and explanation exactly:
   - "Finger Voting": "Everyone shows 1 to 4 fingers, where 1 is poor and 4 is good. There's no middle option, so people have to lean one way."
   - "Roman Voting": "Thumbs up or thumbs down. Use it for yes-or-no questions."
   - "Modified Roman Voting": "Thumbs up, sideways, or down. Use it for whether something is getting better, staying the same, or getting worse."
-- **Description**, labelled exactly "Description (optional, shown on this screen only)", helper text exactly "Engineers won't see this during sessions. Use it as a note for whoever facilitates this team. A team definition is the place to explain what this topic means for this team.", `maxLength` 500.
+- **Description**, labelled exactly "Description (optional, shown on this screen only)", helper text exactly "Engineers won't see this during sessions. Use it as a note for whoever facilitates this team. A team definition is the place to explain what this topic means for this team." Limit 800 characters.
 
-Name, Prompt, and Vote type SHALL be marked required and Description marked optional. Each field SHALL show a character counter once its length reaches 80% of its limit. The counter SHALL read "<n> / <limit>" (for example "80 / 100"), SHALL NOT be a live region, and SHALL be referenced by the field's `aria-describedby` while it is shown. The form SHALL NOT require that the name and prompt differ (the use case's "distinct from the name" means a separate field). No copy in the form or its outcomes SHALL state or imply that the topic, its description, or a team definition will appear in a session. The form creates new topics only; it SHALL NOT edit an existing topic.
+Limits SHALL come from the shared team limits constant (`TEAM_TOPIC_LIMITS`), not duplicated in the screen, and SHALL be counted in Unicode code points after trim, the same unit the server uses. The counter and the over-limit check SHALL both count after trim, so trailing spaces never push a value over. Each field SHALL set a `maxLength` of exactly twice its limit (a code point is at most 2 UTF-16 units, so no value within the limit is clipped) and SHALL NOT set a `maxLength` equal to the limit. Input SHALL never be silently cut, with one accepted exception: the browser cuts a paste longer than that 2x bound at the bound, and the result is still over the limit, so it shows the over-limit error and cannot be submitted. An over-limit error SHALL appear live, as soon as the trimmed code-point count exceeds the limit while the user is typing or pasting (not only on Submit), and SHALL clear when the value is back within the limit; an explicit field error from Submit or the server takes precedence while it is shown. A value over its limit SHALL show an inline error that states the limit, built from `TEAM_TOPIC_LIMITS` (Description: "Keep the description to 800 characters or fewer."; Name: "Enter a topic name of up to 100 characters."; Prompt: "Enter a prompt of up to 500 characters."), SHALL move focus per the submit rule, and SHALL NOT be submitted. These over-limit messages differ from the blank-field messages ("Enter a topic name.", "Enter a prompt."). Name, Prompt, and Vote type SHALL be marked required and Description marked optional. Each field SHALL show a character counter once its length reaches 80% of its limit. The counter SHALL read "<n> / <limit>" (for example "80 / 100" or "640 / 800"), SHALL count code points after trim, SHALL use normal (non-error) styling at exactly the limit and error styling only above it, SHALL NOT be a live region, and SHALL be referenced by the field's `aria-describedby` while it is shown. The form SHALL NOT require that the name and prompt differ (the use case's "distinct from the name" means a separate field). No copy in the form or its outcomes SHALL state or imply that the topic, its description, or a team definition will appear in a session. The form creates new topics only; it SHALL NOT edit an existing topic.
 
 #### Scenario: No vote type is preselected
 - **WHEN** a facilitator opens the add form
@@ -648,9 +622,45 @@ Name, Prompt, and Vote type SHALL be marked required and Description marked opti
 #### Scenario: Identical name and prompt are allowed
 - **WHEN** a facilitator submits a valid form whose name and prompt are the same text and no duplicate exists
 - **THEN** the request is sent
-### Requirement: Submitting validates required fields on the client before any request
 
-On Submit, if the name or prompt is blank after trimming, or no vote type is selected, the screen SHALL send no request, SHALL show an inline error on each failing field ("Enter a topic name.", "Enter a prompt.", "Choose a vote type."), SHALL move focus to the first failing field in form order, and SHALL keep every entered value. The request SHALL carry the trimmed name and prompt, and SHALL send `firstSessionDescription` as the trimmed description, or `null` when it is empty after trimming. If the server answers `422` with `error.field` equal to `name`, `prompt`, `voteType`, or `firstSessionDescription`, the screen SHALL show the screen's own message for that field and focus it: Name "Enter a topic name of up to 100 characters.", Prompt "Enter a prompt of up to 500 characters.", Vote type "Choose a vote type.", Description "Keep the description to 500 characters or fewer.". With no field or any other field it SHALL show exactly "The topic couldn't be added. Check each field and try again." at form level. The server's `422` `error.message` SHALL NOT be shown. Values SHALL be kept in every case.
+#### Scenario: The description counter shows the 800 limit
+- **WHEN** a facilitator has typed 640 characters into Description
+- **THEN** its counter reads "640 / 800"
+- **AND WHEN** Description holds 639 characters
+- **THEN** no counter is shown for Description
+
+#### Scenario: Emoji are counted as one code point each
+- **WHEN** a facilitator pastes 800 single-code-point emoji (1600 UTF-16 units) into Description
+- **THEN** the counter reads "800 / 800" in normal styling, nothing is cut, and Submit is allowed
+- **AND WHEN** 801 such emoji are present
+- **THEN** "Keep the description to 800 characters or fewer." is shown, and Submit sends no request
+
+#### Scenario: Trailing spaces do not count
+- **WHEN** Description holds 800 characters followed by 5 spaces
+- **THEN** the counter reads "800 / 800" and Submit is allowed
+
+#### Scenario: Name and Prompt over-limit values are blocked
+- **WHEN** a facilitator submits a Name of 101 code points
+- **THEN** no request is sent and "Enter a topic name of up to 100 characters." is shown on Name
+- **AND WHEN** a Prompt of 501 code points is submitted
+- **THEN** no request is sent and "Enter a prompt of up to 500 characters." is shown on Prompt
+
+#### Scenario: An over-limit error appears while typing
+- **WHEN** a facilitator types the 801st code point into Description
+- **THEN** "Keep the description to 800 characters or fewer." appears at once, without Submit, and the Description field is marked `aria-invalid`
+- **AND WHEN** the value is shortened to 800
+- **THEN** the error is removed
+
+#### Scenario: Name typing stops at 200, not 100
+- **WHEN** a facilitator types or pastes 150 characters into Name
+- **THEN** all 150 are kept, the counter reads "150 / 100" in error styling, and Submit sends no request and shows "Enter a topic name of up to 100 characters."
+
+#### Scenario: maxLength is twice the limit
+- **WHEN** the add form is rendered
+- **THEN** Name, Prompt and Description have `maxLength` 200, 1000 and 1600
+
+### Requirement: Submitting validates required fields on the client before any request
+On Submit, if the name or prompt is blank after trimming, or no vote type is selected, or a field exceeds its limit in code points after trim, the screen SHALL send no request, SHALL show an inline error on each failing field ("Enter a topic name.", "Enter a prompt.", "Choose a vote type.", or the field's over-limit message from the add form requirement), SHALL move focus to the first failing field in form order, and SHALL keep every entered value. The request SHALL carry the trimmed name and prompt (the server also stores them trimmed), and SHALL send `firstSessionDescription` as the trimmed description, or `null` when it is empty after trimming. If the server answers `422` with `error.field` equal to `name`, `prompt`, `voteType`, or `firstSessionDescription`, the screen SHALL show the screen's own message for that field and focus it: Name "Enter a topic name of up to 100 characters.", Prompt "Enter a prompt of up to 500 characters.", Vote type "Choose a vote type.", Description "Keep the description to 800 characters or fewer.". With no field or any other field it SHALL show exactly "The topic couldn't be added. Check each field and try again." at form level. The server's `422` `error.message` SHALL NOT be shown. Values SHALL be kept in every case.
 
 #### Scenario: Blank required fields block submission
 - **WHEN** a facilitator enters a name of only spaces, a prompt, and no vote type, and selects Submit
@@ -668,8 +678,11 @@ On Submit, if the name or prompt is blank after trimming, or no vote type is sel
 - **AND** the server's `error.message` is not shown
 - **AND** every entered value is unchanged
 
-### Requirement: An active topic with the same name blocks Add; other likely duplicates are flagged before the request without blocking it
+#### Scenario: An over-limit description blocks submission
+- **WHEN** a facilitator submits a description of 801 code points
+- **THEN** no request is sent, "Keep the description to 800 characters or fewer." is shown on Description, focus moves to it, and the text is unchanged
 
+### Requirement: An active topic with the same name blocks Add; other likely duplicates are flagged before the request without blocking it
 After required-field validation passes, the screen SHALL compare the trimmed, lowercased name against the trimmed, lowercased name of every active and archived topic, and the trimmed, lowercased prompt against the trimmed, lowercased prompt of every active and archived topic. "Lowercased" means `String.prototype.toLowerCase()` with no locale argument, using the shared `normalizeTopicNameForMatch`. No other normalisation and no fuzzy matching SHALL apply; in particular, internal whitespace is compared exactly as typed. The comparison uses the topics most recently loaded by the screen. The server enforces the active-name rule (`409 TOPIC_NAME_ACTIVE`, see `add-custom-topic`); the screen's check is the normal path and the server is the backstop for a stale list, a second tab or a race. The server does not enforce prompt uniqueness.
 
 The screen SHALL distinguish three outcomes:
@@ -744,7 +757,6 @@ When the server answers `409` with `TOPIC_NAME_ACTIVE` (a stale list, a second t
 - **THEN** the warning is no longer shown
 
 ### Requirement: Submit outcomes keep typed text on failure and never invite a duplicate after success
-
 For every rule on this screen, the add request is **in flight** from when it is sent until the screen has received its response and any refetch that the outcome below calls for has settled; only then does the form leave its submitting state. While the request is in flight, Submit SHALL read "Adding…" and be disabled, and every field SHALL be read-only. Once the server has answered `201`, every later step (reading the response, refetching, moving focus) SHALL end in one of the two "Added '<name>' …" messages below, using the trimmed name that was sent, and SHALL NOT show "The topic couldn't be added. Try again."; if the `201` body cannot be read, focus SHALL move to the Active Topics heading. The server's `error.message` SHALL be shown only when the response body parses as the JSON error envelope with a string `message`; any other non-`2xx` body SHALL be treated as a network error or `5xx`. Outcomes ("screen message" means the region defined in the requirement "Screen-level outcome messages share one region under the Active Topics heading"):
 
 - `201`: the screen SHALL refetch TOPIC-002 without the full-screen error path; after it settles the form SHALL close and reset; a `role="status"` screen message SHALL read exactly "Added '<name>' to the end of the list. Use the move buttons to change where it falls.", or exactly "Added '<name>'." when the new topic is the only active topic; focus SHALL move to the new row's heading (found by the `topicId` in the `201` response), or, if that topic is not in the refreshed active list, to the Active Topics heading. If that refetch is superseded by a later-issued refetch (see the requirement "Refetches after a successful Remove or Restore never replace the screen"), it is not a failure: the form SHALL close and reset, the screen message SHALL read exactly "Added '<name>' to the end of the list. Use the move buttons to change where it falls.", and focus SHALL move to the Active Topics heading.
@@ -833,7 +845,6 @@ On every failure outcome in which the form stays open, Submit SHALL again read "
 - **AND** every form field is read-only
 
 ### Requirement: Screen-level outcome messages share one region under the Active Topics heading
-
 The messages that report an outcome after the form has closed or outside any form — the add success messages, "Added '<name>', but the list couldn't be refreshed. Reload the page to see it.", both "Topics can't be added to this team right now." variants, and the Remove and Restore refetch-failure messages — SHALL be shown in one screen message region placed directly under the Active Topics heading (above the active list or the empty state). Success messages SHALL use `role="status"`; every other message in the region SHALL use `role="alert"`. The region SHALL show at most one message; a new message SHALL replace the previous one. A message SHALL remain, with no timer, until the add form is opened, a move is made, a Remove or Restore confirmation is opened, a definition editor is opened, another message replaces it, or the facilitator leaves the screen. Focusing or typing in a field SHALL NOT clear it. The Active Topics heading SHALL be programmatically focusable so that outcomes can move focus to it.
 
 #### Scenario: A success message persists until a listed action
@@ -847,7 +858,6 @@ The messages that report an outcome after the form has closed or outside any for
 - **THEN** only the "Archived '<name>', but the list couldn't be refreshed. Reload the page to see it." message is shown in the region
 
 ### Requirement: Discarding a dirty add form asks first, and a dirty form arms the leave-page prompt
-
 The add form is dirty when Name, Prompt, or Description is non-empty after trimming, or a vote type is selected. Cancel on a dirty form SHALL show, inside the form and without a modal, "Discard this topic?" with "Discard" and "Keep editing". "Discard" SHALL close and reset the form and return focus to the control that opened it; "Keep editing" SHALL return to the form with its values. While the form is dirty, closing or refreshing the tab SHALL trigger the browser's `beforeunload` prompt. In-app navigation SHALL NOT be intercepted, consistent with the screen's existing rule.
 
 #### Scenario: Cancel on a dirty form asks before discarding
@@ -865,7 +875,6 @@ The add form is dirty when Name, Prompt, or Description is non-empty after trimm
 - **THEN** no `beforeunload` confirmation is requested
 
 ### Requirement: Adding a topic interlocks with the reorder draft, definition drafts, and Remove/Restore dialogs only at submit time
-
 Submit SHALL be disabled, with the first applicable reason in this order, while:
 1. the reorder draft is dirty or saving: "Save or discard your order changes first." (otherwise the new topic would be missing from the draft and the next order save would be stale);
 2. a definition editor holds unsaved changes or is saving: "Save or cancel your definition changes first.";
@@ -926,7 +935,6 @@ An open add form, clean or dirty but not submitting, SHALL NOT disable any other
 - **THEN** move controls, Remove, Restore, and definition editing are enabled exactly as they would be with the form closed
 
 ### Requirement: Refetches after a successful Remove or Restore never replace the screen
-
 After a successful Remove or Restore, the screen SHALL refetch TOPIC-002 without the full-screen error path, and the Remove or Restore confirmation SHALL remain in its submitting state (so the controls it already disables stay disabled) until that refetch settles. If that refetch fails, the screen SHALL keep everything else rendered (including any open add form and its values; a dirty reorder or definition draft cannot coexist with a Remove or Restore, because those controls are disabled while either draft is dirty, so an open add form is the only draft this protects in practice), SHALL leave the active and archived lists exactly as last loaded (it SHALL NOT move the row locally), and SHALL show as a `role="alert"` screen message exactly "Archived '<name>', but the list couldn't be refreshed. Reload the page to see it." or "Restored '<name>', but the list couldn't be refreshed. Reload the page to see it." respectively. A later action on a row whose state is now stale (for example, a second Remove of the topic just archived) SHALL be reported through that action's failure handling with the server's `error.message` when the response body parses as the JSON error envelope, and otherwise with that action's existing fixed failure message. A refetch whose response is discarded because a later TOPIC-002 refetch was issued after it is superseded, not failed: it SHALL NOT show a refetch-failure message, the later refetch determines the lists, and the confirmation SHALL close as it would on success. The full-screen error state SHALL be used only for the initial load and a change of team.
 
 #### Scenario: A refetch failure after Remove stays inline and keeps the add form
@@ -956,7 +964,6 @@ After a successful Remove or Restore, the screen SHALL refetch TOPIC-002 without
 - **AND** the second Remove's `422 TOPIC_ALREADY_ARCHIVED` is shown with the server's `error.message` through the existing Remove failure handling, and the screen is not replaced by a page-level error
 
 ### Requirement: Custom topics are marked "Custom" on active and archived rows
-
 Every active and archived row's title SHALL be a level-3 heading that can receive focus programmatically. Every active and archived row whose topic has `isDefault: false` SHALL show a text tag reading exactly "Custom" within the row's heading, so that it is part of the row's accessible name and is not conveyed by colour or icon alone. Rows with `isDefault: true` SHALL show no tag. The rule applies regardless of the lock state. A stored description that is empty or whitespace-only SHALL NOT be rendered on any row.
 
 #### Scenario: A custom active topic is tagged
@@ -977,7 +984,6 @@ Every active and archived row's title SHALL be a level-3 heading that can receiv
 - **THEN** no description element is rendered for that row
 
 ### Requirement: An empty active-topics list shows a small, honest state derived from the lock, the archive, and the add flag
-
 When the active list is empty, the screen SHALL show one of exactly four variants, determined by `isCustomizationLocked`, the number of archived topics, and (for a locked team only) `canAssignDefaults`:
 
 | `isCustomizationLocked` | `canAssignDefaults` | archived count | Content |
@@ -1105,7 +1111,6 @@ The screen SHALL NOT poll or subscribe for changes made by another person, and S
 - **AND** the screen is not reloaded through the full-screen loading or error path
 
 ### Requirement: The screen does not read `defaultTopicsNotActive`
-
 The Topic Management screen SHALL NOT read or render `defaultTopicsNotActive` from the TOPIC-002 response, including in the empty state. Its `topicId` can refer to the template team for a default the team has no linked row for. (Since #311 the field is matched by the `template_topic_id` link rather than by name, so a same-name custom topic no longer produces wrong rows; the screen still has no need for it.) Re-adding is offered only through the team's own archived topics.
 
 #### Scenario: A team whose default topics are missing offers only its own archive
@@ -1114,7 +1119,6 @@ The Topic Management screen SHALL NOT read or render `defaultTopicsNotActive` fr
 - **AND** no entry from `defaultTopicsNotActive` is displayed
 
 ### Requirement: A rate-limited or temporarily unavailable topic write reads as a pause, not a failure, and keeps the facilitator's input
-
 When any topic-write request from the Topic Management screen (add, archive pre-flight, archive confirm, restore, reorder save, definition save or clear) receives `429` with `error.code` `TOPIC_WRITE_BURST_LIMIT_EXCEEDED` or `TOPIC_WRITE_DAILY_LIMIT_EXCEEDED`, or `503` with `TOPIC_WRITE_RATE_LIMIT_UNAVAILABLE`, the screen SHALL show the message in the error region that control already uses: the archive/restore confirmation's error area, the reorder save-error region, the definition editor's error area or the add form's error area. It SHALL NOT add a page-wide banner. It SHALL NOT replace the screen with the page-level load error.
 
 The screen SHALL choose rate-limit copy by `error.code`, not by matching text in the server's message. For a `429` with `TOPIC_WRITE_BURST_LIMIT_EXCEEDED` and a parseable `Retry-After`, the screen SHALL show the burst message from the shared constant that the backend also uses (`@dipstick/shared`), with "a few minutes" replaced by "about N minutes", where N is `ceil(Retry-After / 60)`, minimum 1, with "minute" in the singular when N is 1. When `Retry-After` is missing or unparseable, the server's `error.message` SHALL be shown unchanged. Reading `Retry-After` SHALL NOT throw when the response has no headers. A daily `429` and the `503` SHALL show the server's `error.message` unchanged. A `503` that does not carry `TOPIC_WRITE_RATE_LIMIT_UNAVAILABLE` (for example, one from a proxy or gateway) is not a rate-limit pause and SHALL keep the screen's existing error handling. The screen SHALL never show raw seconds and SHALL NOT retry automatically.
@@ -1152,7 +1156,6 @@ On the archive `?confirm=true` call, a `429` or `503` SHALL keep the escalated c
 - **AND** the open-action-items list is still shown and Confirm is enabled
 
 ### Requirement: The canonical default topics are shown as a read-only reference
-
 When TOPIC-002 returns `lockReason: "canonical_defaults"`, the screen SHALL show "Default topics" wherever it would otherwise show the team's stored name (heading, `document.title`, breadcrumbs, back links), the notice "These are the canonical default topics every new team starts from. They can't be edited here.", and no topic write or definition control. It SHALL NOT promise unlocking after a first session, and SHALL choose this treatment from `lockReason` only.
 
 #### Scenario: A facilitator opens the template's Topic Management screen
@@ -1173,7 +1176,6 @@ When TOPIC-002 returns `lockReason: "canonical_defaults"`, the screen SHALL show
 - **THEN** it shows the existing first-session lock notice
 
 ### Requirement: The Topic Management screen reports a team that does not exist
-
 The screen SHALL show "Team not found." in its existing error state when the initial load of TOPIC-002 answers `404` with an error envelope whose `error.code` is `TEAM_NOT_FOUND`, and SHALL NOT use that text for any other failure. The scenarios state the edge cases. Live session routes and participant views are unchanged.
 
 #### Scenario: A TEAM_NOT_FOUND 404 shows the not-found state
@@ -1217,7 +1219,6 @@ The screen SHALL show "Team not found." in its existing error state when the ini
 - **THEN** the caller's existing failure message applies and this change adds no new notice or other UI
 
 ### Requirement: Facilitators and administrators can restore all restorable default topics from the topic management screen in one confirmation
-
 The screen SHALL render a "Restore default topics" control only when all three hold: (a) the named predicate `canShowRestoreControls` holds, the exact predicate that also gates single Restore (the view is not the read-only canonical default topics, #214; the implementation SHALL reuse it, not restate it). The caller's role is not re-derived on the client: the screen is reachable only by callers the server admits (standing facilitator or admin), and the server re-checks on every request, so a caller whose standing changed after load receives `403` and the screen refetches (see the result requirement); (b) the team is not locked, per the same lock indicator that hides single Restore; (c) the loaded data contains at least one archived default (`isDefault`) that the shared planner would restore. In an empty team the control is not rendered in the header actions; it appears as the primary action of the empty state instead. When (a) to (c) hold but an unsaved reorder exists or the open definition (annotation) editor is dirty, the control SHALL be disabled with the reason "Save or discard your edit first."; these two are the only disabling conditions (a modal dialog's focus trap makes "another dialog open" unreachable). The control SHALL NOT render a disabled "nothing to restore" state.
 
 Activating it SHALL open a confirmation dialog titled "Restore default topics" with exactly this content: a count line, "N topics will be added" (singular "1 topic will be added"; zero cannot occur because the control is hidden); the restorable topic names in restore order, each rendered in full (wrapped, never ellipsized), in a list region with a maximum height that is keyboard-focusable and whose every entry is reachable by keyboard; the sentence "They will be added to the end of your list, in the order shown." (singular: "It will be added to the end of your list."; neither claims any prior order); the sentence "Your custom topics, the current order, and annotations are not changed."; for each default that will not return, listed in restore order under "Not restored", the literal line "<name>: an active topic with this name already exists"; and the sentence "To bring back only some topics, restore them one at a time from the archived list." (no link). The dialog and result text SHALL NOT contain the words "reset", "canonical", "trend" or "history lost", and SHALL NOT claim the original wording returns. A topic skipped by the dialog remains reachable by single restore from the archived list.
@@ -1267,7 +1268,6 @@ Activating it SHALL open a confirmation dialog titled "Restore default topics" w
 - **THEN** exactly one request to `POST /topics/restore-defaults` is sent
 
 ### Requirement: The restore result is plain, accurate, and visible only on the management screen
-
 After a `200` response the screen SHALL show one line stating the actual count and where the topics went: "Restored N topics. They are at the end of your list." (singular: "Restored 1 topic. It is at the end of your list."), the restored topics each as "<name> (position <displayOrder>)", and, in restore order, any skipped topics with the same literal line as the dialog. Whenever `restored.length` differs from the count previewed in the dialog, whatever the cause (a single restore in between, or a newly active name), the line SHALL instead read "Restored A of P topics. The list changed after you opened this dialog." with A the actual and P the previewed count, followed by the skipped lines. A `200` with nothing restored SHALL show "Nothing to restore." and no success message. The result SHALL be announced through a polite live region; the dialog SHALL trap focus and return it to the control on close. The UI SHALL NOT use celebratory elements and SHALL NOT highlight restored rows (a transient highlight is deferred). The screen SHALL refetch after a `200` so the lists reflect server state (if that refetch fails: "The default topics were restored, but the list couldn't be refreshed. Reload the page to see them."). While the request is in flight the confirm control SHALL be disabled (a second activation sends no second request). Every non-`200` response SHALL close the dialog and leave the list unchanged. The messages are: `403` shows the server's message (falling back to "You can no longer restore topics for this team."); `404` shows "Team not found."; `409 TOPIC_CUSTOMIZATION_LOCKED` shows "Topics cannot be customized until this team's first session is completed."; `429` and the limiter's `503` show the shared topic-write rate-limit message; any other failure (including `500` and a network error) shows "The default topics couldn't be restored. Try again." `403`, `404` and `409` SHALL also refetch so the screen and the control reflect current state; the others do not refetch (the transaction is atomic, so the list is unchanged and the user may retry). An unknown skip `reason` SHALL render "<name>: not restored".
 
 #### Scenario: Double activation
@@ -1299,7 +1299,6 @@ After a `200` response the screen SHALL show one line stating the actual count a
 - **THEN** no session view shows the control, the result, or any trace of the restore
 
 ### Requirement: With zero active topics, restoring defaults is the primary recovery when it is possible
-
 When the active-topics list is empty and a restorable archived default exists, the empty state SHALL present "Restore default topics" as the primary action, because it brings back original rows and their history, and "Assign default topics" (administrator only, per `topic-customization-lock`) as a secondary action whose copy reads "Assign default topics creates new copies of the default topics; it does not bring back the originals or their history." "Primary" means the restore control is first in DOM order and uses the primary button style; assign uses the secondary style. The existing "Show archived topics (n)" action remains available beside them. When no restorable archived default exists, only the existing actions appear (assign, add, show archived, per the other empty-state requirements).
 
 #### Scenario: Restorable defaults exist in an empty team
@@ -1311,7 +1310,6 @@ When the active-topics list is empty and a restorable archived default exists, t
 - **THEN** only the existing assign action is offered
 
 ### Requirement: A restore shows a short wording line per restored topic, only when it applies
-
 After a successful single or bulk restore the screen SHALL show, next to each restored topic and only when it applies, one line taken from the response: when `changedFields` is non-empty, "Restored with the current default wording."; when `wordingSource` is `team_copy`, "Restored your team's copy; it is not part of the current default set." (one string for retired, missing and unlinked). Nothing SHALL be shown when `changedFields` is empty and `wordingSource` is `current_default` or absent. The line is plain text with no icon and no colour change beyond the existing secondary text style, is rendered in an element with `role="status"` (polite, never an alert), is held in client memory only, is set after the restore's own list refetch resolves (so that refetch does not clear it), and disappears on the next restore, the next write action or navigation; it is never persisted. A bulk line is keyed by topic id and names the applied name from the response. A bulk restore shows a line per applicable row and no aggregate banner. The screen SHALL add no confirmation, modal, persistent marker or required acknowledgement, and the refetched list SHALL show the actual name and prompt. A `409 TOPIC_NAME_ACTIVE` for a renamed default SHALL show the client-owned name-conflict text (the existing #299 convention; the server message is contract text) in a variant naming the applied name and the clicked name, using `appliedName` and the row's name; the 409 body gains no field. The bulk preview, `canBulkRestore`, the dialog count, the single-restore confirm dialog and the refetch-failed messages SHALL use each archived default's `appliedName`, so they agree with the server plan. The two strings are PROVISIONAL: they are final only with Facilitator sign-off, which is a merge gate in tasks (section 10).
 
 #### Scenario: Wording refreshed

@@ -15,8 +15,7 @@ This spec does NOT cover: the lock-check function itself, the `isCustomizationLo
 ## Requirements
 
 ### Requirement: A standing facilitator or application administrator can add a custom topic to an unlocked team
-
-`POST /api/v1/teams/:teamId/topics` SHALL allow an authenticated user to create a new custom topic for the target team when the user either has `global_role = 'facilitator'` and is not an active member of that team, or has `global_role = 'application_admin'` (on any team, whether or not they are a member of it, per BRD FR-8.2), provided the team's customization lock (per the `topic-customization-lock` capability) is not active. The request body SHALL require `name` (non-empty after trim, ≤100 characters), `prompt` (non-empty after trim, ≤500 characters), and `voteType` (one of `finger`, `roman`, `modified_roman`), and MAY include `firstSessionDescription` (≤500 characters). The created topic SHALL be marked `isDefault: false` and SHALL be assigned `displayOrder` equal to one greater than the current maximum `displayOrder` among the team's active topics. An administrator's request SHALL be subject to the same body rules, lock, and check order as a facilitator's; the role grants no exemption from either. **Administrators and team membership (#208).** An `application_admin` SHALL be admitted whatever their membership on the target team: none, or any value of `team_memberships.role` (today `participant` or `engineering_manager`). This is a decided rule (BRD FR-8.2; decision record `08b - Member Admin Topic Writes - Decision`). The product owner decided (#208) that administrators are a trusted role and are not barred from topic configuration by team membership. This decision covers TOPIC-002..006 only; it does not change any other administrator restriction. The non-member condition applies to facilitators only. The in-transaction `topic.*` audit row with `actor_global_role = 'application_admin'` and `team_id` is the permanent record of every administrator topic addition; it is not an interim control.
+`POST /api/v1/teams/:teamId/topics` SHALL allow an authenticated user to create a new custom topic for the target team when the user either has `global_role = 'facilitator'` and is not an active member of that team, or has `global_role = 'application_admin'` (on any team, whether or not they are a member of it, per BRD FR-8.2), provided the team's customization lock (per the `topic-customization-lock` capability) is not active. The request body SHALL require `name` (non-empty after trim, ≤100 Unicode code points after trim), `prompt` (non-empty after trim, ≤500 code points after trim), and `voteType` (one of `finger`, `roman`, `modified_roman`), and MAY include `firstSessionDescription` (≤800 Unicode code points after trim; see the 422 validation requirement for units, trimming and the exact limits). The created topic SHALL be marked `isDefault: false` and SHALL be assigned `displayOrder` equal to one greater than the current maximum `displayOrder` among the team's active topics. An administrator's request SHALL be subject to the same body rules, lock, and check order as a facilitator's; the role grants no exemption from either. **Administrators and team membership (#208).** An `application_admin` SHALL be admitted whatever their membership on the target team: none, or any value of `team_memberships.role` (today `participant` or `engineering_manager`). This is a decided rule (BRD FR-8.2; decision record `08b - Member Admin Topic Writes - Decision`). The product owner decided (#208) that administrators are a trusted role and are not barred from topic configuration by team membership. This decision covers TOPIC-002..006 only; it does not change any other administrator restriction. The non-member condition applies to facilitators only. The in-transaction `topic.*` audit row with `actor_global_role = 'application_admin'` and `team_id` is the permanent record of every administrator topic addition; it is not an interim control.
 
 #### Scenario: A valid request creates a custom topic
 - **WHEN** a standing facilitator who is not a member of the team submits a request with a valid `name`, `prompt`, and `voteType` against an unlocked team
@@ -57,8 +56,7 @@ This spec does NOT cover: the lock-check function itself, the `isCustomizationLo
 - **AND** exactly one `audit_log` row with `operation = 'topic.custom_added'` is written in the same transaction, with `actor_global_role = 'application_admin'`, `actor_user_id` set to the administrator, and `team_id` set to the team
 
 ### Requirement: Add Custom Topic validates required fields and rejects invalid submissions with 422
-
-`POST /api/v1/teams/:teamId/topics` SHALL reject a request with `422 Unprocessable Entity` if `name` is missing, empty after trim, or exceeds 100 characters; if `prompt` is missing, empty after trim, or exceeds 500 characters; if `voteType` is missing or not one of `finger`, `roman`, `modified_roman`; or if a provided `firstSessionDescription` exceeds 500 characters. The validation error response SHALL identify the failing field via `error.field` in the standard error envelope (see this spec's Purpose note on `error.field`). No topic SHALL be created when validation fails. This check is evaluated last, after team existence, identity/role authorization, and the customization lock all pass (see "Add Custom Topic evaluates checks in a fixed order" below) — a request that fails an earlier check receives that check's rejection, never `422`, regardless of whether its body would also have failed validation.
+`POST /api/v1/teams/:teamId/topics` SHALL reject a request with `422 Unprocessable Entity` if `name` is missing, empty after trim, or longer than 100 Unicode code points after trim; if `prompt` is missing, empty after trim, or longer than 500 code points after trim; if `voteType` is missing or not one of `finger`, `roman`, `modified_roman`; or if a provided `firstSessionDescription` is longer than 800 code points after trim. Length is evaluated on the trimmed value, and the stored `name`, `prompt` and `firstSessionDescription` are the TRIMMED values (a description that is empty after trim is stored as `null`), so a description of 800 code points followed by trailing spaces is accepted and stored without the spaces. Rows stored before this change are not rewritten. A trimmed value whose UTF-16 length exceeds twice its limit is rejected before code points are counted. Each code point counts once: a single-code-point emoji counts as 1, while a combined emoji sequence (a ZWJ family, a flag, a skin-tone modifier) or a decomposed accent counts as several. The field is not otherwise sanitised, so an unpaired surrogate counts as 1. The limits SHALL be the team limits from the shared constants (`TEAM_TOPIC_LIMITS` in `packages/shared`), with no literal limit number in the validator. Each 422 `error.message` SHALL contain the decimal current limit of the failing field, taken from that constant (exact wording is free). For every field, the maximum accepted for a template topic SHALL be less than or equal to the maximum accepted here, in the same unit, so that any text a template topic can legally hold is accepted by this endpoint. The validation error response SHALL identify the failing field via `error.field` in the standard error envelope (see this spec's Purpose note on `error.field`). No topic SHALL be created when validation fails. This check is evaluated last, after team existence, identity/role authorization, and the customization lock all pass (see "Add Custom Topic evaluates checks in a fixed order" below) — a request that fails an earlier check receives that check's rejection, never `422`, regardless of whether its body would also have failed validation (for example, a non-facilitator sending an 801-code-point description still receives `403`). The route SHALL set a request `bodyLimit` of 32 KiB, so a larger body is rejected with `413` before any handler check and stored text cannot be unbounded by padding. The `413` is Fastify's default error response; the Add route does not map it to the admin routes' `BODY_TOO_LARGE` envelope, and clients SHALL NOT depend on a particular body for it. The topic annotation limit (500, UTF-16) is a separate rule and is unchanged. The 422 `error.message` SHALL NOT echo the submitted value, and the failing value SHALL NOT be logged.
 
 #### Scenario: Missing name is rejected
 - **WHEN** a request omits `name`
@@ -75,24 +73,67 @@ This spec does NOT cover: the lock-check function itself, the `isCustomizationLo
 - **THEN** the response is `422 Unprocessable Entity` with `error.field: "voteType"`
 - **AND** no topic is created
 
-#### Scenario: A name exceeding 100 characters is rejected
-- **WHEN** a request supplies a `name` longer than 100 characters
-- **THEN** the response is `422 Unprocessable Entity` with `error.field: "name"`
-
-#### Scenario: A prompt exceeding 500 characters is rejected
-- **WHEN** a request supplies a `prompt` longer than 500 characters
-- **THEN** the response is `422 Unprocessable Entity` with `error.field: "prompt"`
-
-#### Scenario: A firstSessionDescription exceeding 500 characters is rejected
-- **WHEN** a request supplies a `firstSessionDescription` longer than 500 characters
-- **THEN** the response is `422 Unprocessable Entity` with `error.field: "firstSessionDescription"`
-
 #### Scenario: Duplicate prompts are not rejected
 - **WHEN** a request submits a `prompt` identical to an existing topic's prompt for the same team
 - **THEN** the topic is created successfully as a distinct record; prompt uniqueness is not enforced
 
-### Requirement: Add Custom Topic enforces the customization lock and standing-facilitator-or-administrator authorization
+#### Scenario: Name limit boundary
+- **WHEN** a request supplies a `name` of exactly 100 code points
+- **THEN** the topic is created
+- **WHEN** a request supplies a `name` of 101 code points
+- **THEN** the response is `422 Unprocessable Entity` with `error.field: "name"`
 
+#### Scenario: Prompt limit boundary
+- **WHEN** a request supplies a `prompt` of exactly 500 code points
+- **THEN** the topic is created
+- **WHEN** a request supplies a `prompt` of 501 code points
+- **THEN** the response is `422 Unprocessable Entity` with `error.field: "prompt"`
+
+#### Scenario: Description limit boundary is 800
+- **WHEN** a request supplies a `firstSessionDescription` of exactly 800 code points
+- **THEN** the response is `201` and the stored description equals the submitted text
+- **WHEN** a request supplies a `firstSessionDescription` of 800 code points followed by 5 trailing spaces
+- **THEN** the response is `201` and the stored description is the 800 code points without the spaces
+- **WHEN** a request supplies a `firstSessionDescription` of 801 code points
+- **THEN** the response is `422 Unprocessable Entity` with `error.field: "firstSessionDescription"`
+- **AND** the message contains "800"
+
+#### Scenario: Add stores trimmed text
+- **WHEN** a request supplies a name, prompt and description each padded with leading and trailing spaces
+- **THEN** the stored name, prompt and description are the trimmed values
+- **WHEN** a request supplies a `firstSessionDescription` of only spaces
+- **THEN** the response is `201` and the stored description is `null`
+
+#### Scenario: Padding cannot grow stored size
+- **WHEN** a request body larger than 32 KiB (for example a description of 800 code points followed by 100000 spaces) is sent
+- **THEN** the response is `413` and no topic is created
+
+#### Scenario: Oversize values are rejected before counting
+- **WHEN** a request supplies a `firstSessionDescription` whose trimmed UTF-16 length exceeds 1600
+- **THEN** the response is `422` with `error.field: "firstSessionDescription"`
+
+#### Scenario: A maximal escaped body is accepted
+- **WHEN** a request sends a name, prompt and description of 100, 500 and 800 astral code points as JSON `\u` escapes
+- **THEN** the response is `201`
+
+#### Scenario: Validation order is unchanged for non-members
+- **WHEN** a non-member sends an 801-code-point description
+- **THEN** the response is `403`, no rate-limit budget is consumed, and the validator is not reached
+
+#### Scenario: Limits are counted in code points
+- **WHEN** a request supplies a `prompt` of 500 single-code-point emoji (1000 UTF-16 units) and a `firstSessionDescription` of 800 such emoji
+- **THEN** the topic is created
+
+#### Scenario: Every 422 message contains its limit
+- **WHEN** a request is rejected for an over-limit `name`, `prompt` or `firstSessionDescription`
+- **THEN** `error.message` contains "100", "500" or "800" respectively
+
+#### Scenario: Every legal template text is accepted
+- **GIVEN** texts at the template maximum: a name of 60 emoji, a prompt of 400 emoji and a description of 800 emoji
+- **WHEN** they are submitted to this endpoint
+- **THEN** the response is `201`
+
+### Requirement: Add Custom Topic enforces the customization lock and standing-facilitator-or-administrator authorization
 `POST /api/v1/teams/:teamId/topics` SHALL reject a request with `403 Forbidden` and reason code `NOT_A_FACILITATOR` if the caller's `global_role` is neither `facilitator` nor `application_admin` (including a caller whose session's user has no `users` row), with the message "Only a facilitator or an application admin can add a custom topic."; SHALL reject a request with `403 Forbidden` and reason code `FACILITATOR_IS_TEAM_MEMBER` if the caller is a facilitator but is an active member of the target team, with the unchanged message "A facilitator cannot add a custom topic to a team they are a member of."; SHALL NOT reject an `application_admin` on either `403` ground, whatever their membership of the target team; SHALL reject a request with `404 Not Found` if the `teamId` path parameter does not reference an existing team, evaluated only after the identity/role check passes; and SHALL reject a request with `409 Conflict` and reason code `TOPIC_CUSTOMIZATION_LOCKED` if the target team's customization lock is active, evaluated only after the team is confirmed to exist. The lock SHALL apply identically to administrators and facilitators. No topic SHALL be created when any of these rejections occurs. Every rejection's reason code and message are carried in this codebase's standard error envelope (`{ error: { category, code, message, correlationId } }`), not a bare top-level `{ code, message }` body.
 
 The team-existence check treats a deactivated team (`teams.deactivated_at IS NOT NULL`) as existing — it is not equivalent to a nonexistent team for this endpoint's `404` — matching every other write-adjacent existence check in this codebase except `GET /api/v1/teams/facilitatable`'s listing-scoped filter, which does not apply here.
@@ -126,8 +167,8 @@ This endpoint's administrator arm SHALL NOT be shared with `PUT /api/v1/teams/:t
 #### Scenario: Add Custom Topic is available regardless of which facilitator has run sessions for the team
 - **WHEN** a standing facilitator who has never run any session for the target team submits a valid request against that team, and the team is unlocked
 - **THEN** the topic is created successfully; prior session history with this specific facilitator is not required
-### Requirement: Add Custom Topic evaluates checks in a fixed order — identity/role, team existence, lock, then body validation, then active-name rule
 
+### Requirement: Add Custom Topic evaluates checks in a fixed order — identity/role, team existence, lock, then body validation, then active-name rule
 `POST /api/v1/teams/:teamId/topics` SHALL evaluate the following checks in this order, rejecting on the first one that fails and evaluating no later check — nor reporting its outcome — once an earlier one has already failed: (1) identity/role authorization (`403 Forbidden`, `NOT_A_FACILITATOR` or `FACILITATOR_IS_TEAM_MEMBER`; an `application_admin` always passes this check); (1b) the topic-write rate limit (`503 Service Unavailable`, `TOPIC_WRITE_RATE_LIMIT_UNAVAILABLE`, or `429 Too Many Requests`, `TOPIC_WRITE_BURST_LIMIT_EXCEEDED` or `TOPIC_WRITE_DAILY_LIMIT_EXCEEDED`; see `topic-write-rate-limiting`); (2) team existence (`404 Not Found`, `TEAM_NOT_FOUND`); (2a) the template team — a `teamId` equal to `DEFAULT_TOPICS_TEAM_ID` is answered exactly as a nonexistent team (`404 Not Found`, `TEAM_NOT_FOUND`) (see `default-topic-provisioning`, Requirement: The template team is never written through a team-scoped topic-write endpoint); (3) the customization lock (`409 Conflict`, `TOPIC_CUSTOMIZATION_LOCKED`); (4) request body validation (`422 Unprocessable Entity`); (5) the active-name rule — the submitted name, after `trim()` and `toLowerCase()`, duplicates the name of an active topic of the same team (`409 Conflict`, `TOPIC_NAME_ACTIVE`), evaluated inside the per-team transaction lock after validation passes. This ordering is stated once, here, as the canonical sequence; the individual requirements above and below describe each check's own condition and reason code but defer to this requirement for their relative order. The order SHALL be the same for administrators and facilitators.
 
 The shipped handler SHALL also apply a constant minimum response-time floor (`applyTimingFloor`) at every one of these early-return points, plus the `201` success path, the `TOPIC_NAME_ACTIVE` rejection and the rate-limit `429` and `503` returns, so that this ordering's status-code-level anti-enumeration guarantee is not reopened through response-latency differences. The assertion is that `applyTimingFloor` is invoked on those paths, not a measured latency (measurement is #305). This includes the template-team `404`, both `403` branches emitted by the administrator-aware authorization check and the `404` and `409` returns reached by an administrator. A status-code ordering alone is not sufficient for this requirement to be considered met.
@@ -204,7 +245,6 @@ The shipped handler SHALL also apply a constant minimum response-time floor (`ap
 - **THEN** the response is `422 Unprocessable Entity`, never `TOPIC_NAME_ACTIVE`
 
 ### Requirement: Add Custom Topic rejects a name that duplicates an active topic of the same team
-
 `POST /api/v1/teams/:teamId/topics` SHALL reject a request whose `name`, after `trim()` and `toLowerCase()` (no locale argument; `normalizeTopicNameForMatch`), equals the name of any ACTIVE topic of the same team, with `409 Conflict`, reason code `TOPIC_NAME_ACTIVE`, in the house error envelope (`buildErrorEnvelope`, category `precondition_failed`, with `correlationId`) with `conflictingTopicId` and `conflictingName` (the conflicting topic's stored name; a string, possibly empty, never null) as additional keys inside `error`. The response SHALL carry `Cache-Control: no-store` and SHALL be identical in shape for every role. No other normalisation applies: letters with and without diacritics, NFC and NFD forms, and differing internal whitespace are different names. Archived topics and prompt text SHALL NOT be considered; a duplicate prompt remains allowed. When several active topics match, the one with the lowest `display_order`, then lowest `id`, is named. The check SHALL run inside the per-team advisory transaction lock, before the `display_order` read and the insert, so that concurrent requests whose names match after normalisation yield exactly one success and the rest `TOPIC_NAME_ACTIVE`. A rejected request SHALL insert no row, leave no gap in `display_order`, and write no `audit_log` row (a name conflict is a validation outcome, not an access-control event; contrast `topic.write_denied_locked`). No log line is required or asserted; any log emitted SHALL NOT contain the submitted name or the conflicting name. When the topic-write rate limiter is unavailable the existing fail-closed `503` applies and `TOPIC_NAME_ACTIVE` is never returned. The response SHALL NOT echo the submitted name. No request parameter, header, body field, role (including `application_admin`) or setting SHALL change this outcome. This is a duplicate-prevention rule, not a uniqueness guarantee; existing duplicates are not affected.
 
 #### Scenario: A name matching an active topic is rejected
@@ -248,7 +288,6 @@ The shipped handler SHALL also apply a constant minimum response-time floor (`ap
 - **THEN** it has consumed one unit of the shared topic-write budget, as any other 4xx after the limiter does
 
 ### Requirement: Concurrent Add Custom Topic requests against the same team never collide on displayOrder
-
 When two or more requests to add a custom topic to the same team are processed concurrently, the `displayOrder` computation and the topic insert SHALL be serialized per team, using a mechanism that defers the second request's `displayOrder` read until after the first request's insert has committed — not merely a row lock re-checked against a pre-existing snapshot — so that no two topics ever created for the same team are assigned the same `displayOrder`, and neither request SHALL fail with an unhandled server error as a result of the collision.
 
 **Implementation note:** Serialization is achieved via a per-team Postgres advisory transaction lock (`pg_advisory_xact_lock(hashtext(teamId))`), acquired before the `MAX(display_order)` read, inside the same transaction as the topic `INSERT`.
@@ -260,7 +299,6 @@ When two or more requests to add a custom topic to the same team are processed c
 - **AND** neither request fails with an unhandled server error
 
 ### Requirement: A successful Add Custom Topic write is audited in the same transaction as the insert
-
 Every accepted `POST /api/v1/teams/:teamId/topics` request SHALL write a row to `audit_log` (`operation = 'topic.custom_added'`) in the same database transaction as the topic `INSERT`. The audit row SHALL carry `actor_user_id`, `actor_global_role`, `actor_ip`, `team_id`, and `metadata` including at minimum the created topic's `topic_id`. `actor_global_role` SHALL record the caller's actual role (`facilitator` or `application_admin`), so an administrator's add is distinguishable from a facilitator's in the audit trail. This closes the non-repudiation gap that the standing, org-wide facilitator model would otherwise leave on the success path — under that model, any facilitator or application administrator, with no requirement of ever having run a session for the team, can trigger this write, and `created_at` alone does not answer who did so.
 
 #### Scenario: A successful creation writes an audit_log row alongside the topic

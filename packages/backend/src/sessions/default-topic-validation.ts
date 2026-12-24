@@ -12,7 +12,11 @@
 // text (design E4a).
 // ---------------------------------------------------------------------------
 
+import { TEMPLATE_TOPIC_LIMITS, codePointLength } from "@dipstick/shared";
 import type { AuditEventName } from "../auth/audit-logger.js";
+
+// Re-exported so existing imports keep working; the helper lives in shared (#326).
+export { codePointLength };
 
 /**
  * The five maintenance audit operations (lives here, in the pure module, so test files
@@ -31,9 +35,9 @@ export type MaintenanceOperation = (typeof MAINTENANCE_AUDIT_OPERATIONS)[number]
 
 export const MAX_ACTIVE_DEFAULTS = 15;
 export const MIN_ACTIVE_DEFAULTS = 1;
-export const NAME_MAX = 60;
-export const PROMPT_MAX = 400;
-export const DESCRIPTION_MAX = 800;
+export const NAME_MAX = TEMPLATE_TOPIC_LIMITS.name;
+export const PROMPT_MAX = TEMPLATE_TOPIC_LIMITS.prompt;
+export const DESCRIPTION_MAX = TEMPLATE_TOPIC_LIMITS.description;
 
 export const DEFAULT_LIMITS = {
   minActive: MIN_ACTIVE_DEFAULTS,
@@ -97,11 +101,6 @@ export class MaintenanceError extends Error {
     this.code = code;
     this.detail = detail;
   }
-}
-
-/** Length in Unicode code points (never UTF-16 units). */
-export function codePointLength(s: string): number {
-  return [...s].length;
 }
 
 /** The name-uniqueness key: trim, lowercase, no locale, no normalization. */
