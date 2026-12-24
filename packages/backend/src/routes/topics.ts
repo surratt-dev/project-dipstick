@@ -94,6 +94,11 @@ import { MAX_ANNOTATION_LENGTH, normalizeAnnotation, planDefaultRestore } from "
 // channel that must be flattened too.
 // ---------------------------------------------------------------------------
 
+// Add custom topic body cap (#326 D4): worst legal body is 1400 all-astral code
+// points as 12-byte JSON escapes (~16.8 KB); 32 KiB leaves headroom and is 32x
+// smaller than Fastify's 1 MiB default.
+const ADD_TOPIC_BODY_LIMIT = 32 * 1024;
+
 const LOCK_MESSAGE = "Topics cannot be customized until this team's first session is completed.";
 
 // ---------------------------------------------------------------------------
@@ -443,7 +448,9 @@ function validateAddCustomTopicBody(body: AddCustomTopicRequestBody): Validation
     if (!isValidTopicDescription(body.firstSessionDescription)) {
       return { valid: false, field: "firstSessionDescription", message: TOPIC_DESCRIPTION_MESSAGE };
     }
-    firstSessionDescription = body.firstSessionDescription as string;
+    // Stored trimmed; empty after trim is "no description" (#326 D4).
+    const trimmedDescription = (body.firstSessionDescription as string).trim();
+    firstSessionDescription = trimmedDescription.length > 0 ? trimmedDescription : null;
   }
 
   return {
@@ -1011,7 +1018,7 @@ export async function topicRoutes(app: FastifyInstance): Promise<void> {
   app.post<{
     Params: { teamId: string };
     Body: AddCustomTopicRequestBody;
-  }>("/api/v1/teams/:teamId/topics", async (request, reply) => {
+  }>("/api/v1/teams/:teamId/topics", { bodyLimit: ADD_TOPIC_BODY_LIMIT }, async (request, reply) => {
     const startTime = Date.now();
     const session = request.session as unknown as SessionData;
     const { teamId: rawTeamId } = request.params;

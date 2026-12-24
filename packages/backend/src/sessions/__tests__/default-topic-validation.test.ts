@@ -1,3 +1,4 @@
+import { TEMPLATE_TOPIC_LIMITS } from "@dipstick/shared";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, vi } from "vitest";
@@ -40,6 +41,12 @@ describe("fixed limits (PO-ratified, D7)", () => {
   it("are 15 / 1 / 60 / 400 / 800", () => {
     expect([MAX_ACTIVE_DEFAULTS, MIN_ACTIVE_DEFAULTS, NAME_MAX, PROMPT_MAX, DESCRIPTION_MAX]).toEqual([15, 1, 60, 400, 800]);
     expect(DEFAULT_LIMITS).toEqual({ minActive: 1, maxActive: 15, nameMax: 60, promptMax: 400, descriptionMax: 800 });
+    // #326: the admin `limits` payload is the shared template constant, not a second copy.
+    expect([DEFAULT_LIMITS.nameMax, DEFAULT_LIMITS.promptMax, DEFAULT_LIMITS.descriptionMax]).toEqual([
+      TEMPLATE_TOPIC_LIMITS.name,
+      TEMPLATE_TOPIC_LIMITS.prompt,
+      TEMPLATE_TOPIC_LIMITS.description,
+    ]);
   });
 });
 

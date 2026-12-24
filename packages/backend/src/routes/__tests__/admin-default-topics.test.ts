@@ -320,6 +320,21 @@ describe("parser and body errors for administrators are envelopes with no parser
     }
   });
 
+  it("#326 D7: a maximal all-astral JSON-escaped template body (60/400/800) fits the admin body limit on create and patch", async () => {
+    const esc = "\\uD83D\\uDE00";
+    const raw =
+      `{"name":"${esc.repeat(60)}","prompt":"${esc.repeat(400)}","voteType":"finger",` +
+      `"firstSessionDescription":"${esc.repeat(800)}"}`;
+    expect(raw.length).toBeGreaterThan(15000);
+    expect(raw.length).toBeLessThan(16 * 1024);
+    const created = await app.inject({ method: "POST", url: BASE, headers: { ...HDR, "content-type": "application/json" }, payload: raw });
+    expect(created.statusCode).toBeGreaterThanOrEqual(200);
+    expect(created.statusCode).toBeLessThan(300);
+    const patched = await app.inject({ method: "PATCH", url: `${BASE}/${ID}`, headers: { ...HDR, "content-type": "application/json" }, payload: raw });
+    expect(patched.statusCode).toBeGreaterThanOrEqual(200);
+    expect(patched.statusCode).toBeLessThan(300);
+  });
+
   it("a synchronous throw inside a read is the generic envelope 500", async () => {
     m.list.mockImplementation(() => {
       throw new Error("sync boom");

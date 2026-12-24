@@ -40,6 +40,7 @@ vi.mock("../../config.js", () => ({
 }));
 
 import Fastify from "fastify";
+import { Writable } from "node:stream";
 import { DEFAULT_TOPICS_TEAM_ID } from "../../sessions/default-topics.js";
 import { topicRoutes } from "../topics.js";
 
@@ -400,14 +401,14 @@ describe("POST /api/v1/teams/:teamId/topics — body validation (Task 5.3)", () 
     expect(res.json().error.field).toBe("voteType");
   });
 
-  it("rejects a firstSessionDescription longer than 500 characters with 422", async () => {
+  it("rejects a firstSessionDescription longer than 800 characters with 422", async () => {
     mockPassAllGates();
 
     const app = await buildApp();
     const res = await app.inject({
       method: "POST",
       url: "/api/v1/teams/11111111-1111-4111-8111-111111111111/topics",
-      payload: { ...VALID_BODY, firstSessionDescription: "x".repeat(501) },
+      payload: { ...VALID_BODY, firstSessionDescription: "x".repeat(801) },
     });
 
     expect(res.statusCode).toBe(422);
@@ -2108,6 +2109,56 @@ describe("POST /api/v1/teams/:teamId/topics/:topicId/restore — current default
     const sql = update[0] as string;
     expect(sql).not.toMatch(/team_annotation|annotation_updated|template_topic_id|DEFAULT_TOPICS|__default_topics__/);
     expect(sql).toContain("updated_at = CASE WHEN $8::boolean THEN now() ELSE updated_at END");
+  });
+
+  it("#326: an 800-code-point template description restores exactly, not anomalous (AC-4)", async () => {
+    mockPassAllRestoreGates();
+    const desc = "\u{1F600}".repeat(800);
+    const client = mockRestoreTransaction({ newPosition: 3, name: "Pawns", target: linkedTarget, templateRows: [tplRow({ first_session_description: desc })] });
+    const res = await post();
+    expect(res.statusCode).toBe(200);
+    expect(res.json().wordingSource).toBe("current_default");
+    const update = client.query.mock.calls.find((c) => (c[0] as string).includes("UPDATE topics"))!;
+    expect((update[1] as unknown[])[6]).toBe(desc);
+  });
+
+  it("#326: a padded template name/prompt is written trimmed and a trimmed-equal field is not changed (AC-5, AC-12)", async () => {
+    mockPassAllRestoreGates();
+    const client = mockRestoreTransaction({
+      newPosition: 3,
+      name: "Delivery",
+      target: { ...linkedTarget, prompt: "New prompt" },
+      templateRows: [tplRow({ name: "  Delivery ", prompt: " New prompt\n" })],
+    });
+    const res = await post();
+    expect(res.statusCode).toBe(200);
+    expect(res.json().changedFields).toEqual(["firstSessionDescription"]);
+    const update = client.query.mock.calls.find((c) => (c[0] as string).includes("UPDATE topics"))!;
+    expect((update[1] as unknown[]).slice(4, 6)).toEqual(["Delivery", "New prompt"]);
+  });
+
+  it("#326: restore leaks no template text to the logs or the audit row", async () => {
+    mockPassAllRestoreGates();
+    const lines: string[] = [];
+    const client = mockRestoreTransaction({
+      newPosition: 2,
+      name: "Pawns",
+      target: linkedTarget,
+      templateRows: [tplRow({ name: "SECRET-NAME-X", prompt: "SECRET-PROMPT-X", first_session_description: "SECRET-DESC-X" })],
+    });
+    const stream = new Writable({ write(chunk, _e, cb) { lines.push(String(chunk)); cb(); } });
+    const app = Fastify({ logger: { level: "debug", stream } });
+    app.decorateRequest("session", null);
+    app.addHook("onRequest", async (request) => {
+      (request as unknown as Record<string, unknown>).session = { userId: "user-1" };
+    });
+    app.register(topicRoutes);
+    await app.ready();
+    const res = await app.inject({ method: "POST", url: URL });
+    expect(res.statusCode).toBe(200);
+    const audit = client.query.mock.calls.find((c) => (c[0] as string).includes("INSERT INTO audit_log"))!;
+    expect(JSON.stringify(audit[1])).not.toContain("SECRET");
+    expect(lines.join("")).not.toContain("SECRET");
   });
 
   it("template SELECT: one plain explicit-column statement inside the lock, bound to the sentinel constant", async () => {

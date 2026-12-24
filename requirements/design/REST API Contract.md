@@ -732,14 +732,16 @@ Creates a new custom topic for the team and appends it to the end of the display
 |---|---|---|---|---|
 | Path | `teamId` | `uuid` | Yes | Team identifier |
 
+**Request body limit (#326):** 32 KiB; a larger body is `413` before the handler runs (body parsing precedes its checks). Limits are constants in `packages/shared` (`TEAM_TOPIC_LIMITS`), counted in code points after trim, so the template limits (60/400/800) never exceed them: text an administrator can save in a default topic can always be copied or restored into a team.
+
 **Request Body**
 
 ```typescript
 interface AddCustomTopicRequest {
-  name: string;                                          // Required. Max 100 characters.
-  prompt: string;                                        // Required. Max 500 characters.
+  name: string;                                          // Required. Max 100 Unicode code points after trim. Stored trimmed.
+  prompt: string;                                        // Required. Max 500 Unicode code points after trim. Stored trimmed.
   voteType: 'finger' | 'roman' | 'modified_roman';       // Required.
-  firstSessionDescription?: string | null;              // Optional; omitted or null means no description. Max 500 characters. Not trimmed by the server (the Topic Management screen sends the trimmed text, or null when blank). Shared type: `AddCustomTopicRequest` in `packages/shared/src/types/topic.ts`.
+  firstSessionDescription?: string | null;              // Optional; omitted or null means no description. Max 800 Unicode code points after trim (#326); stored trimmed, and a description that is empty after trim is stored as null. Shared type: `AddCustomTopicRequest` in `packages/shared/src/types/topic.ts`.
 }
 ```
 
@@ -889,7 +891,7 @@ interface RestoreTopicResponse {
   status: 'active';
   displayOrder: number;    // New position: max(current) + 1
   restoredAt: string;
-  changedFields: Array<'name' | 'prompt' | 'firstSessionDescription'>;  // #310. REQUIRED, always present ([] when none). Fields whose stored value differed from the applied value; exact string equality, NULL and empty description are equal. Names only, never text.
+  changedFields: Array<'name' | 'prompt' | 'firstSessionDescription'>;  // #310. REQUIRED, always present ([] when none). Fields whose stored value differed from the applied value; name and prompt are compared after trim (restore writes the trimmed template value, #326); the description is compared as stored, exact string equality, NULL and empty description are equal. Names only, never text.
   wordingSource?: 'current_default' | 'team_copy';  // #310. OPTIONAL: present only when the topic is_default; ABSENT for a custom topic. 'current_default' = linked to an ACTIVE, valid template topic; 'team_copy' = fallback (retired, missing, foreign-linked, anomalous or unlinked).
 }
 ```
@@ -1168,7 +1170,7 @@ The body carries no topic list, no topic text and no team id other than what the
 | Reorder | `{ order: [id, ...] }`: exactly the active default ids, 1 to 15 |
 | Archive, restore | none |
 
-**Limits** (constants in code, returned as `limits`): 1 to 15 active defaults; `name` 1 to 60, `prompt` 1 to 400, `firstSessionDescription` 1 to 800 Unicode code points after trim. Text is **plain text**: HTML-like tags, HTML entities, URLs, Markdown links, control and invisible characters are refused (`PROMPT_FORMAT_INVALID`); "rate < 5" and "Dev & Ops" are fine. Active names are unique ignoring case and surrounding spaces; no Unicode normalization.
+**Limits** (constants in code, returned as `limits`): 1 to 15 active defaults; `name` 1 to 60, `prompt` 1 to 400, `firstSessionDescription` 1 to 800 Unicode code points after trim. These are `TEMPLATE_TOPIC_LIMITS` in `packages/shared`; the invariant is that each is at most the matching team limit (`TEAM_TOPIC_LIMITS`: 100/500/800), asserted by a unit test (#326). Text is **plain text**: HTML-like tags, HTML entities, URLs, Markdown links, control and invisible characters are refused (`PROMPT_FORMAT_INVALID`); "rate < 5" and "Dev & Ops" are fine. Active names are unique ignoring case and surrounding spaces; no Unicode normalization.
 
 **Response** (list and every write):
 

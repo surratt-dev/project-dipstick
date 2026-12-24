@@ -1,9 +1,12 @@
 import type { VoteType } from "@dipstick/shared";
 import {
   DESCRIPTION_MAX_LENGTH,
+  INPUT_MAX_LENGTH_FACTOR,
   addNameBlockedMessage,
   NAME_MAX_LENGTH,
   PROMPT_MAX_LENGTH,
+  overLimitMessage,
+  trimmedLength,
   VOTE_TYPE_LABELS,
   shouldShowCounter,
 } from "../pages/addCustomTopic.js";
@@ -82,9 +85,10 @@ function describedBy(...ids: Array<string | false | null | undefined>): string {
 
 function Counter({ id, length, limit }: { id: string; length: number; limit: number }) {
   // Not a live region: per-keystroke announcements are noise. It is wired
-  // into the field's aria-describedby while shown.
+  // into the field's aria-describedby while shown. Error styling only strictly
+  // over the limit (exactly at the limit is fine).
   return (
-    <div id={id} data-testid={id} style={HELP_STYLE}>
+    <div id={id} data-testid={id} style={length > limit ? ERROR_STYLE : HELP_STYLE}>
       {length} / {limit}
     </div>
   );
@@ -109,9 +113,18 @@ export function AddCustomTopicForm({
   const submitting = phase === "submitting";
   const sendBlocked = submitting || submitDisabledReason !== null;
 
-  const nameCounter = shouldShowCounter(values.name.length, NAME_MAX_LENGTH);
-  const promptCounter = shouldShowCounter(values.prompt.length, PROMPT_MAX_LENGTH);
-  const descriptionCounter = shouldShowCounter(values.description.length, DESCRIPTION_MAX_LENGTH);
+  // Counters and over-limit checks count code points after trim (#326).
+  const nameLength = trimmedLength(values.name);
+  const promptLength = trimmedLength(values.prompt);
+  const descriptionLength = trimmedLength(values.description);
+  const nameCounter = shouldShowCounter(nameLength, NAME_MAX_LENGTH);
+  const promptCounter = shouldShowCounter(promptLength, PROMPT_MAX_LENGTH);
+  const descriptionCounter = shouldShowCounter(descriptionLength, DESCRIPTION_MAX_LENGTH);
+  // Live over-limit errors; an explicit field error (from submit or the server) wins.
+  const nameError = fieldErrors.name ?? overLimitMessage("name", values.name);
+  const promptError = fieldErrors.prompt ?? overLimitMessage("prompt", values.prompt);
+  const descriptionError =
+    fieldErrors.firstSessionDescription ?? overLimitMessage("firstSessionDescription", values.description);
 
   return (
     <form
@@ -143,14 +156,14 @@ export function AddCustomTopicForm({
         data-testid={ADD_FORM_IDS.name}
         type="text"
         aria-required="true"
-        aria-invalid={fieldErrors.name || nameBlock !== null ? "true" : undefined}
+        aria-invalid={nameError || nameBlock !== null ? "true" : undefined}
         aria-describedby={describedBy(
           "add-topic-name-help",
           nameCounter && "add-topic-name-counter",
-          fieldErrors.name && "add-topic-name-error",
+          nameError && "add-topic-name-error",
           nameBlock !== null && "add-topic-name-block",
         )}
-        maxLength={NAME_MAX_LENGTH}
+        maxLength={NAME_MAX_LENGTH * INPUT_MAX_LENGTH_FACTOR}
         value={values.name}
         readOnly={submitting}
         onChange={(event) => onChange("name", event.target.value)}
@@ -159,10 +172,10 @@ export function AddCustomTopicForm({
       <div id="add-topic-name-help" style={HELP_STYLE}>
         A short label for this screen and trend views.
       </div>
-      {nameCounter && <Counter id="add-topic-name-counter" length={values.name.length} limit={NAME_MAX_LENGTH} />}
-      {fieldErrors.name && (
+      {nameCounter && <Counter id="add-topic-name-counter" length={nameLength} limit={NAME_MAX_LENGTH} />}
+      {nameError && (
         <div id="add-topic-name-error" data-testid="add-topic-name-error" style={ERROR_STYLE}>
-          {fieldErrors.name}
+          {nameError}
         </div>
       )}
 
@@ -181,13 +194,13 @@ export function AddCustomTopicForm({
         data-testid={ADD_FORM_IDS.prompt}
         rows={2}
         aria-required="true"
-        aria-invalid={fieldErrors.prompt ? "true" : undefined}
+        aria-invalid={promptError ? "true" : undefined}
         aria-describedby={describedBy(
           "add-topic-prompt-help",
           promptCounter && "add-topic-prompt-counter",
-          fieldErrors.prompt && "add-topic-prompt-error",
+          promptError && "add-topic-prompt-error",
         )}
-        maxLength={PROMPT_MAX_LENGTH}
+        maxLength={PROMPT_MAX_LENGTH * INPUT_MAX_LENGTH_FACTOR}
         value={values.prompt}
         readOnly={submitting}
         onChange={(event) => onChange("prompt", event.target.value)}
@@ -197,11 +210,11 @@ export function AddCustomTopicForm({
         The question you&apos;ll read aloud for people to vote on.
       </div>
       {promptCounter && (
-        <Counter id="add-topic-prompt-counter" length={values.prompt.length} limit={PROMPT_MAX_LENGTH} />
+        <Counter id="add-topic-prompt-counter" length={promptLength} limit={PROMPT_MAX_LENGTH} />
       )}
-      {fieldErrors.prompt && (
+      {promptError && (
         <div id="add-topic-prompt-error" data-testid="add-topic-prompt-error" style={ERROR_STYLE}>
-          {fieldErrors.prompt}
+          {promptError}
         </div>
       )}
 
@@ -259,13 +272,13 @@ export function AddCustomTopicForm({
         id={ADD_FORM_IDS.firstSessionDescription}
         data-testid={ADD_FORM_IDS.firstSessionDescription}
         rows={3}
-        aria-invalid={fieldErrors.firstSessionDescription ? "true" : undefined}
+        aria-invalid={descriptionError ? "true" : undefined}
         aria-describedby={describedBy(
           "add-topic-description-help",
           descriptionCounter && "add-topic-description-counter",
-          fieldErrors.firstSessionDescription && "add-topic-description-error",
+          descriptionError && "add-topic-description-error",
         )}
-        maxLength={DESCRIPTION_MAX_LENGTH}
+        maxLength={DESCRIPTION_MAX_LENGTH * INPUT_MAX_LENGTH_FACTOR}
         value={values.description}
         readOnly={submitting}
         onChange={(event) => onChange("description", event.target.value)}
@@ -278,13 +291,13 @@ export function AddCustomTopicForm({
       {descriptionCounter && (
         <Counter
           id="add-topic-description-counter"
-          length={values.description.length}
+          length={descriptionLength}
           limit={DESCRIPTION_MAX_LENGTH}
         />
       )}
-      {fieldErrors.firstSessionDescription && (
+      {descriptionError && (
         <div id="add-topic-description-error" data-testid="add-topic-description-error" style={ERROR_STYLE}>
-          {fieldErrors.firstSessionDescription}
+          {descriptionError}
         </div>
       )}
 
