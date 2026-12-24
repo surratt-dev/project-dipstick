@@ -120,7 +120,7 @@
 ## Summary
 **Actor:** Application Administrator (any membership on the target team, or none, per FR-8.2 / #208)
 
-**Trigger:** A facilitator reports being blocked at room open ("This team has no active topics..."), or the administrator opens Topic Management for a team and sees the locked, zero-topic empty state, or an operator's diagnostic query lists the team.
+**Trigger:** A facilitator reports being blocked at room open ("This team has no active topics..."), including by sending the message the draft page generates for them ("This team has no active topics, so a session can't open. Please assign the default topics: <origin>/team/<teamId>/topics"; `<origin>` is the facilitator's `window.location.origin`, so behind a proxy or alternate hostname the link may not be the host an administrator uses), or the administrator opens Topic Management for a team and sees the locked, zero-topic empty state, or an operator's diagnostic query lists the team.
 
 **Goal:** As an Application Administrator, I want to give a team that has no active topics the canonical default topic set so that its facilitator can open a room and complete a first session. The team is otherwise left exactly as it was.
 
@@ -131,7 +131,7 @@
 - The actor's `global_role` is `application_admin`.
 
 ## Main Flow
-1. The administrator opens Topic Management for the team and sees "This team has no active topics, so its sessions can't run. Assign the default topics to restore the standard set." with "Assign default topics".
+1. The administrator opens Topic Management for the team (for example from the facilitator's message: "a session can't open") and sees "This team has no active topics, so its sessions can't run. Assign the default topics to restore the standard set." with "Assign default topics".
 2. The administrator activates the button. No confirmation is asked.
 3. The Application, in one transaction under the team's topic lock, re-checks that the team has zero active topics, copies the template's active topics (name, prompt, vote type, description; marked default; numbered 1..n in template order, no annotations), writes one `topic.defaults_assigned` audit row, and commits.
 4. The screen refetches and shows the topics and "{n} default topic(s) assigned."

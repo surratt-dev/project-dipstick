@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { buildJoinLinkPath, type FacilitatorSessionStateResponse } from "@dipstick/shared";
 import { ReauthRequiredTreatment } from "../components/ReauthRequiredTreatment.js";
@@ -28,8 +28,7 @@ import { buildSessionWebSocketUrl } from "./SessionConnectionHost.js";
 // the confirm screen's 409 resume affordance, both of which already know the
 // team's name from the eligible-teams list -- it's passed through router
 // state as a display hint. On a refresh or a bare bookmark hit there is no
-// such hint, and the view falls back to the bare teamId, which is what
-// design.md's "lightweight team context" scope leaves room for.
+// such hint, and the view falls back to "This team" (never the team id).
 // ---------------------------------------------------------------------------
 
 interface NavigationState {
@@ -66,8 +65,49 @@ type RefetchResult =
   | { kind: "failed" }
   | { kind: "expired" };
 
+/** Only the return handler passes options, so it is the only caller that can see "gone". */
+interface RefetchOptions {
+  /** 403/404 set the load-error view and return "gone" (the return handler only). */
+  surfaceGone?: boolean;
+  /** Keep the current state when a draft result carries no count (absence is not zero). */
+  holdOnAbsentCount?: boolean;
+}
+type RefetchFn = {
+  (): Promise<RefetchResult>;
+  (options: RefetchOptions): Promise<RefetchResult | { kind: "gone" }>;
+};
+
+const RETURN_REFETCH_MIN_GAP_MS = 1000;
+const TEAM_LABEL_MAX_LENGTH = 100;
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isStrippedChar(code: number): boolean {
+  return (
+    code <= 0x1f ||
+    (code >= 0x7f && code <= 0x9f) ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2066 && code <= 0x2069)
+  );
+}
+
+/** Heading label: control and bidi characters stripped, trimmed, capped; never a team id. */
+function buildTeamLabel(hint: string | undefined): string {
+  if (typeof hint !== "string") return "This team";
+  let cleaned = "";
+  for (let i = 0; i < hint.length; i += 1) {
+    if (!isStrippedChar(hint.charCodeAt(i))) cleaned += hint[i];
+  }
+  const label = Array.from(cleaned.trim()).slice(0, TEAM_LABEL_MAX_LENGTH).join("");
+  return label.length > 0 ? label : "This team";
+}
+
+/** One source for the visible admin message and the clipboard write. */
+function buildAdminMessage(origin: string, teamId: string): string {
+  return `This team has no active topics, so a session can't open. Please assign the default topics: ${origin}/team/${teamId}/topics`;
+}
+
 const NO_ACTIVE_TOPICS_COPY =
-  "This team has no active topics, so the room can't open yet. Add or restore a topic on Topic Management; if the team's topics are locked, ask an application administrator to assign the default topics.";
+  "This team has no active topics yet, so the room can't open. Your session is saved. Ask an application administrator to assign the team's default topics. The Copy message for an administrator button gives you a message to send.";
 
 /** The room-open confirmation copy, with the singular for one topic. */
 function roomOpenConfirmCopy(activeTopicCount: number | undefined): string {
@@ -107,6 +147,14 @@ export function DraftSessionHost() {
   // the "Link copied" banner and its timer survive the draft->lobby
   // transition performed in place by openTheRoom() (design.md D4).
   const { copy, status: copyStatus } = useCopyToClipboard();
+  // Separate instance: the admin-message status must not share the join-link banner's.
+  const { copy: copyAdminMessage, status: adminCopyStatus } = useCopyToClipboard();
+  const [recovered, setRecovered] = useState(false);
+  const blockRef = useRef<HTMLDivElement | null>(null);
+  const openButtonRef = useRef<HTMLButtonElement | null>(null);
+  const focusWasInBlockRef = useRef(false);
+  const inFlightRef = useRef(false);
+  const lastStartRef = useRef(Number.NEGATIVE_INFINITY);
 
   const loadFacilitatorState = useCallback(async () => {
     if (!teamId || !sessionId) return;
@@ -145,27 +193,102 @@ export function DraftSessionHost() {
   // on success it replaces loadState.data in place, which mounts
   // LiveReadinessView if the session has left draft. Session expiry still
   // goes through detectSessionExpiry.
-  const refetchFacilitatorState = useCallback(async (): Promise<RefetchResult> => {
-    if (!teamId || !sessionId) return { kind: "failed" };
+  const refetchFacilitatorState = useCallback(async (options?: RefetchOptions) => {
+    if (!teamId || !sessionId) return { kind: "failed" } as const;
     try {
       const res = await fetch(`/api/v1/teams/${teamId}/sessions/${sessionId}/facilitator-state`, {
         credentials: "include",
       });
       if (!res.ok) {
-        const { isSessionExpired } = await detectSessionExpiry(res);
+        // detectSessionExpiry owns the single body read.
+        const { isSessionExpired, body } = await detectSessionExpiry(res);
         if (isSessionExpired) {
           setReauthRequired({ returnTo: window.location.pathname + window.location.search });
-          return { kind: "expired" };
+          return { kind: "expired" } as const;
         }
-        return { kind: "failed" };
+        if (options?.surfaceGone && (res.status === 403 || res.status === 404)) {
+          setLoadState({
+            status: "error",
+            message: (body as { error?: { message: string } } | null)?.error?.message ?? "Unable to load this session.",
+          });
+          return { kind: "gone" } as const;
+        }
+        return { kind: "failed" } as const;
       }
       const data = (await res.json()) as FacilitatorSessionStateResponse;
-      setLoadState({ status: "loaded", data });
-      return { kind: "ok", data };
+      const hold =
+        options?.holdOnAbsentCount &&
+        data.currentSessionState === "draft" &&
+        data.activeTopicCount === undefined;
+      if (!hold) setLoadState({ status: "loaded", data });
+      return { kind: "ok", data } as const;
     } catch {
-      return { kind: "failed" };
+      return { kind: "failed" } as const;
     }
-  }, [teamId, sessionId]);
+  }, [teamId, sessionId]) as RefetchFn;
+
+  // Zero state derived from loadState (the component's noActiveTopics const is
+  // computed after the early returns and cannot be a dependency).
+  const zeroTopicDraft =
+    !reauthRequired &&
+    loadState.status === "loaded" &&
+    loadState.data.currentSessionState === "draft" &&
+    loadState.data.activeTopicCount === 0;
+
+  // Return refetch: one silent refetch when the tab becomes visible or the
+  // window regains focus, only in the zero state. Throttled by refs (in
+  // flight, and 1000 ms between starts); no timer; not an abuse control.
+  useEffect(() => {
+    if (!zeroTopicDraft) return;
+    const onReturn = async () => {
+      if (inFlightRef.current) return;
+      if (Date.now() - lastStartRef.current < RETURN_REFETCH_MIN_GAP_MS) return;
+      inFlightRef.current = true;
+      lastStartRef.current = Date.now();
+      // Captured before the refetch commits any state change.
+      focusWasInBlockRef.current = !!blockRef.current?.contains(document.activeElement);
+      try {
+        const result = await refetchFacilitatorState({ surfaceGone: true, holdOnAbsentCount: true });
+        if (
+          result.kind === "ok" &&
+          result.data.currentSessionState === "draft" &&
+          typeof result.data.activeTopicCount === "number" &&
+          result.data.activeTopicCount >= 1
+        ) {
+          setRecovered(true);
+        } else {
+          focusWasInBlockRef.current = false;
+        }
+      } finally {
+        inFlightRef.current = false;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void onReturn();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onReturn);
+    };
+  }, [zeroTopicDraft, refetchFacilitatorState]);
+
+  // Re-arm recovery whenever the zero block (re)appears, so a second
+  // recovery (recover -> 409 re-zero -> recover) flips `recovered` again and
+  // re-runs the focus move and the announcement.
+  useEffect(() => {
+    if (zeroTopicDraft) setRecovered(false);
+  }, [zeroTopicDraft]);
+
+  // After the recovery commit, move focus to Open the room only if it was
+  // inside the removed block.
+  useEffect(() => {
+    if (recovered && focusWasInBlockRef.current) {
+      openButtonRef.current?.focus();
+    }
+    focusWasInBlockRef.current = false;
+  }, [recovered]);
 
   // "Open the room": refetch first so the confirmation's count is never
   // stale, and show it only once the refetch returns.
@@ -305,7 +428,12 @@ export function DraftSessionHost() {
   }
 
   const { data } = loadState;
-  const teamLabel = teamNameHint ?? `Team ${teamId}`;
+  const teamLabel = buildTeamLabel(teamNameHint);
+  const readyAnnouncement =
+    recovered && typeof data.activeTopicCount === "number" && data.activeTopicCount >= 1
+      ? "Ready to open the room"
+      : "";
+  const adminMessage = UUID_SHAPE.test(teamId) ? buildAdminMessage(window.location.origin, teamId) : null;
   const noActiveTopics = data.activeTopicCount === 0;
   // join-link-display-copy design.md D1: computed exactly once and passed
   // into whichever branch renders, never rebuilt separately per branch.
@@ -401,18 +529,54 @@ export function DraftSessionHost() {
           plain line and a link, nothing more. Only an explicit 0 disables;
           an absent count never does. */}
       {noActiveTopics && (
-        <p data-testid="open-the-room-no-topics">
-          {NO_ACTIVE_TOPICS_COPY}{" "}
-          <Link to={`/team/${teamId}/topics`} data-testid="open-the-room-no-topics-link">
-            Go to Topic Management
-          </Link>
-        </p>
+        <div ref={blockRef} data-testid="zero-topic-block">
+          <p data-testid="open-the-room-no-topics">
+            {NO_ACTIVE_TOPICS_COPY}{" "}
+            <Link to={`/team/${teamId}/topics`} data-testid="open-the-room-no-topics-link">
+              Go to Topic Management
+            </Link>
+          </p>
+          {adminMessage !== null && (
+            <>
+              <p data-testid="admin-message">{adminMessage}</p>
+              <button
+                type="button"
+                data-testid="admin-message-copy-button"
+                onClick={() => void copyAdminMessage(adminMessage)}
+              >
+                Copy message for an administrator
+              </button>
+            </>
+          )}
+          <div role="status" data-testid="admin-message-status">
+            {adminCopyStatus === "copied"
+              ? "Message copied"
+              : adminCopyStatus === "unavailable"
+                ? "Couldn't copy. Select the message above."
+                : ""}
+          </div>
+        </div>
       )}
+      <div
+        aria-live="polite"
+        data-testid="open-the-room-live-region"
+        style={{
+          position: "absolute",
+          width: "1px",
+          height: "1px",
+          overflow: "hidden",
+          clip: "rect(0 0 0 0)",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {readyAnnouncement}
+      </div>
 
       {advanceState.phase !== "confirming" && (
         <button
           type="button"
           data-testid="open-the-room"
+          ref={openButtonRef}
           disabled={
             noActiveTopics ||
             advanceState.phase === "checking" ||
