@@ -50,7 +50,9 @@ The application SHALL handle concurrent First Access account creations without s
 ---
 
 ### Requirement: No-team landing page
-A user with no active team memberships and `canFacilitateSessions = false` SHALL be presented with a dedicated landing page at `/no-team`. The routing decision — whether to direct a user to `/no-team`, to a team view, or to the session-creation entry point — is made server-side in the authentication callback (for the team-view vs. no-team branch) and by the frontend's `AuthenticatedLanding` routing (for the `canFacilitateSessions` carve-out below), against live team membership and `canFacilitateSessions` data. The client SHALL NOT determine the team-view-vs-no-team routing via a separate API call after receiving an initial redirect to `/`.
+A user with no active team memberships, `canFacilitateSessions = false` and `canAdministerTeams = false` SHALL be presented with a dedicated landing page at `/no-team`. The routing decision — whether to direct a user to `/no-team`, to a team view, to the administrator team directory (`/admin`), or to the session-creation entry point — is made server-side in the authentication callback (for the team-view vs. no-team branch) and by the frontend's `AuthenticatedLanding` routing (for the `canFacilitateSessions` carve-out below), against live team membership and `canFacilitateSessions` data. The client SHALL NOT determine the team-view-vs-no-team routing via a separate API call after receiving an initial redirect to `/`.
+
+**Administrator carve-out (admin-landing-team-directory):** A user with no active team memberships and `canAdministerTeams = true` SHALL NOT be routed to `/no-team` and SHALL NOT see its participant copy, after sign-in or on direct navigation. The OIDC callback routes this user to `/admin`; `AuthenticatedLanding` and `NoTeamPage` redirect this user to `/admin` before rendering any participant markup. The order of all landing decisions is the single list documented by the `admin-landing` capability (`LANDING-PRECEDENCE`); an administrator with at least one active membership still lands on the team view.
 
 **Facilitator carve-out:** A user with no active team memberships but `canFacilitateSessions = true` (see `project-structure`'s `AuthSession.canFacilitateSessions`) SHALL NOT be routed to `/no-team`. This user is routed instead to the session-creation entry point defined by the `session-creation` capability. The zero-team-membership state is a normal, expected condition for a facilitator — not an error state, and not one that should surface participant-facing "ask your facilitator for a join link" copy to the person who *is* the facilitator.
 
@@ -69,7 +71,7 @@ Element 4 exists to reduce first-time user anxiety — it is a passive statement
 The page SHALL NOT be rendered inside any layout wrapper that contributes navigation elements (no application navigation bar, no sidebar, no header navigation links, no feature menus — not even empty, collapsed, or disabled versions of them). The sign-out affordance is the only interactive element. This constraint is enforced at the routing layer, not only at the component level, and is locked by a regression test at `src/pages/__tests__/App.test.tsx`. A user navigating directly to `/no-team` after having joined a team SHALL be redirected to their team view (bookmark guard).
 
 #### Scenario: New user sees no-team page
-- **WHEN** a user with no team memberships and `canFacilitateSessions = false` completes authentication
+- **WHEN** a user with no team memberships, `canFacilitateSessions = false` and `canAdministerTeams = false` completes authentication
 - **THEN** the server-side redirect in the authentication callback routes to `/no-team`, not to `/`; the page renders the user's display name, a statement of no team membership, an instruction to request a join link, a reassurance that no further setup is required, and a sign-out affordance
 
 #### Scenario: No feature chrome on no-team page
@@ -96,6 +98,10 @@ The page SHALL NOT be rendered inside any layout wrapper that contributes naviga
 #### Scenario: User with team navigates directly to no-team page
 - **WHEN** a user with active team memberships navigates directly to `/no-team` (e.g., via bookmark)
 - **THEN** the bookmark guard in `NoTeamPage` reads the current session's `teamMemberships` and redirects to `/team/:teamId`
+
+#### Scenario: Zero-membership administrator bypasses no-team page
+- **WHEN** a user with zero active team memberships and `canAdministerTeams = true` completes authentication, or opens `/` or `/no-team`
+- **THEN** the user ends at `/admin`, and the participant-facing "ask your facilitator for a join link" copy is never rendered
 
 ---
 
