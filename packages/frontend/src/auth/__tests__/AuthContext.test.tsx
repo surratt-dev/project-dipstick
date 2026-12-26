@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider, useAuth } from "../AuthContext.js";
 import type { AuthSession } from "@dipstick/shared";
@@ -220,5 +220,104 @@ describe("useAuth", () => {
     render(<TestConsumer />);
     expect(screen.getByTestId("loading").textContent).toBe("true");
     expect(screen.getByTestId("session").textContent).toBe("none");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// admin-landing-team-directory (#202) task 3.1: refreshSession resolves to the fresh session.
+// ---------------------------------------------------------------------------
+describe("refreshSession return value (#202 3.1)", () => {
+  const originalLocation = window.location;
+  type Refresh = () => Promise<AuthSession | null>;
+  let refresh: Refresh | undefined;
+
+  function Capture() {
+    const { refreshSession, session } = useAuth();
+    refresh = refreshSession;
+    return <span data-testid="who">{session ? session.user.displayName : "none"}</span>;
+  }
+  function mount() {
+    return render(
+      <MemoryRouter>
+        <AuthProvider>
+          <Capture />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+  }
+  const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+
+  beforeEach(() => {
+    refresh = undefined;
+    vi.stubGlobal("fetch", vi.fn());
+    Object.defineProperty(window, "location", { writable: true, value: { ...originalLocation, href: "" } });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Object.defineProperty(window, "location", { writable: true, value: originalLocation });
+  });
+
+  it("returns the fresh session and updates the context state with it", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(ok(mockSession));
+    mount();
+    await waitFor(() => expect(screen.getByTestId("who").textContent).toBe("Alice"));
+
+    const fresh = { ...mockSession, user: { ...mockSession.user, displayName: "Alicia" } };
+    vi.mocked(fetch).mockResolvedValueOnce(ok(fresh));
+    let returned: AuthSession | null = null;
+    await act(async () => {
+      returned = await refresh!();
+    });
+
+    expect(returned).toEqual(fresh);
+    expect(screen.getByTestId("who").textContent).toBe("Alicia");
+  });
+
+  it.each([
+    ["a network error", () => vi.mocked(fetch).mockRejectedValueOnce(new Error("network"))],
+    ["a non-OK response", () => vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) } as Response)],
+  ])("returns null on %s and keeps the current session", async (_label, arrange) => {
+    vi.mocked(fetch).mockResolvedValueOnce(ok(mockSession));
+    mount();
+    await waitFor(() => expect(screen.getByTestId("who").textContent).toBe("Alice"));
+
+    arrange();
+    let returned: AuthSession | null | undefined;
+    await act(async () => {
+      returned = await refresh!();
+    });
+
+    expect(returned).toBeNull();
+    expect(screen.getByTestId("who").textContent).toBe("Alice");
+  });
+
+  it("returns null on a 401 and keeps the sign-in redirect", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(ok(mockSession));
+    mount();
+    await waitFor(() => expect(screen.getByTestId("who").textContent).toBe("Alice"));
+
+    vi.mocked(fetch).mockImplementation((url) => {
+      if (url === "/auth/session") return Promise.resolve({ ok: false, status: 401, json: async () => ({}) } as Response);
+      return Promise.resolve({ ok: false, status: 404, json: async () => ({}) } as Response); // no dev-login shortcut
+    });
+    let returned: AuthSession | null | undefined;
+    await act(async () => {
+      returned = await refresh!();
+    });
+
+    expect(returned).toBeNull();
+    expect(window.location.href).toBe("/auth/login");
+  });
+
+  it("the default context value (no provider) resolves to null", async () => {
+    let value: AuthSession | null | undefined;
+    function NoProvider() {
+      const { refreshSession } = useAuth();
+      refresh = refreshSession;
+      return null;
+    }
+    render(<NoProvider />);
+    value = await refresh!();
+    expect(value).toBeNull();
   });
 });

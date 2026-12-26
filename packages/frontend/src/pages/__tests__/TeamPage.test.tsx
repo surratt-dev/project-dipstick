@@ -188,7 +188,7 @@ function setSession(session: AuthSession) {
   vi.mocked(useAuth).mockReturnValue({
     loading: false,
     session,
-    refreshSession: vi.fn(async () => {}),
+    refreshSession: vi.fn(async () => null),
   });
 }
 

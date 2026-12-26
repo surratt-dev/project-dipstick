@@ -70,7 +70,7 @@ function mockFetchSequence(...responses: Array<Partial<Response> & { jsonBody?: 
 // override in one test would leak into every later test. setSession() is the
 // only way tests change the auth state, and beforeEach restores the
 // zero-membership facilitator default the module-scope mock started with.
-const mockRefreshSession = vi.fn(async () => {});
+const mockRefreshSession = vi.fn(async () => null);
 
 const DEFAULT_SESSION: AuthSession = {
   user: { id: "fac-1", displayName: "Frankie Facilitator", email: "frankie@test.com" },
@@ -740,7 +740,7 @@ describe("facilitator-session-entry-point: re-sync on a role-denied picker (D5a)
     await waitFor(() => expect(screen.getByTestId("picker-error")).toBeInTheDocument());
     expect(mockRefreshSession).toHaveBeenCalledTimes(1);
 
-    const refreshB = vi.fn(async () => {});
+    const refreshB = vi.fn(async () => null);
     vi.mocked(useAuth).mockReturnValue({
       session: { ...DEFAULT_SESSION, teamMemberships: HOME_MEMBERSHIPS },
       loading: false,
