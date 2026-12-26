@@ -22,9 +22,10 @@ Reopen priority only if real use shows administrators cannot tell which team a l
 409 bodies unchanged: this change has no backend diff (`git diff --stat main -- packages/backend` is empty). The identifier-free 409 body is pinned by `packages/backend/src/routes/__tests__/facilitator-sessions.test.ts` (~line 1557, `toEqual` on `{category, code, message, correlationId}`). The "409 bodies unchanged" scenario has no frontend test.
 
 ## Other
+- Related issues: #334 (backend `teamName` follow-up), #335 (unrelated flaky integration test seen in CI), #336 (validation script), #337 (link-origin check).
 - No e2e suite exists in this repo (no e2e folder or script); manual checks 3.1 and 3.2 remain.
 
 ## OPEN ITEMS AT ARCHIVE (archived with these three tasks incomplete, by design)
-- [ ] 0.3 Retitle #319 and open the follow-up issue for backend `teamName`. Needs user approval; the proposed title and body are above, and no `gh` writes were made.
-- [ ] 3.1 Manual accessibility check: keyboard operation and the two persistent live regions (recovery announcement and copy status). Needs a human, because jsdom cannot test announcements.
-- [ ] 3.2 Manual or e2e check in a deployed-like environment that `window.location.origin` produces the right link in the copied message. Needs a deployed environment.
+- [x] 0.3 Retitle #319 and open the follow-up issue for backend `teamName`. Done after the run with user approval: #319 retitled and rewritten; follow-up filed as #334.
+- [ ] 3.1 Manual accessibility check: keyboard operation and the two persistent live regions (recovery announcement and copy status). Needs a human, because jsdom cannot test announcements. Tracked in #336 (full test script); not yet run.
+- [ ] 3.2 Manual or e2e check in a deployed-like environment that `window.location.origin` produces the right link in the copied message. Needs a deployed environment. Tracked in #337.
