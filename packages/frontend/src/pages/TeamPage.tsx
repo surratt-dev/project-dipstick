@@ -58,6 +58,21 @@ export function TeamPage() {
 
   if (!session) return null;
 
+  // admin-landing-team-directory (#202) design D7. A non-member application administrator reaches
+  // this page from the /admin directory. These two values keep non-admins exactly as before:
+  //   isMember        : the viewer holds an active membership in the team in the URL;
+  //   showTopicsLink  : members and every non-admin keep the Topics link; an administrator sees it
+  //                     only on a team they belong to.
+  // Hiding the Topics link is a UI choice, NOT an access control: the Topics screen's server
+  // authorization (TOPIC-002 admits administrators, #208) is unchanged and a direct URL still
+  // reaches it. This page issues no request to /topics.
+  const isMember = session.teamMemberships.some((m) => m.teamId === teamId);
+  const showTopicsLink = isMember || !session.canAdministerTeams;
+  // The session-derived "Members" list shows the viewer's OWN memberships, not this team's: for an
+  // administrator who is not a member of this team it is wrong (and empty for a zero-membership
+  // administrator). The real member list is MemberManagement below, keyed by the URL param.
+  const showSessionMembers = isMember || !session.canAdministerTeams;
+
   return (
     <div style={{ fontFamily: "system-ui, sans-serif", padding: "2rem" }}>
       {showAlreadyMemberNotification && (
@@ -90,6 +105,19 @@ export function TeamPage() {
       <h1>Team</h1>
 
       {/*
+       * admin-landing-team-directory (#202) D7: the way back to the team directory, only here (never
+       * in session, reveal or facilitator-control views) and only for an administrator. A UX link,
+       * not access control: GET /api/v1/admin/teams is the gate.
+       */}
+      {session.canAdministerTeams === true && (
+        <p>
+          <Link to="/admin" data-testid="nav-admin">
+            Admin
+          </Link>
+        </p>
+      )}
+
+      {/*
        * facilitator-session-entry-point (#237), design D1-D4: a facilitator
        * with memberships reaches session creation in one click from here.
        * Rendered only when the server-computed flag is true (D2), and absent
@@ -113,15 +141,19 @@ export function TeamPage() {
         </section>
       )}
 
-      <h2>Members</h2>
-      <ul>
-        {session.teamMemberships.map((m) => (
-          <li key={m.teamId}>
-            {/* Decision 8: render mapped label, never raw DB enum value */}
-            {m.teamName} ({ROLE_LABELS[m.role] ?? m.role})
-          </li>
-        ))}
-      </ul>
+      {showSessionMembers && (
+        <>
+          <h2>Members</h2>
+          <ul>
+            {session.teamMemberships.map((m) => (
+              <li key={m.teamId}>
+                {/* Decision 8: render mapped label, never raw DB enum value */}
+                {m.teamName} ({ROLE_LABELS[m.role] ?? m.role})
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       {/*
        * remove-topic, design.md Decision 10's nav-entry-point resolution:
@@ -133,7 +165,7 @@ export function TeamPage() {
        * actually gates the destination; this link is a discoverable entry
        * point, not an access-control decision.
        */}
-      {teamId && (
+      {teamId && showTopicsLink && (
         <div style={{ marginTop: "2rem" }}>
           <Link to={`/team/${teamId}/topics`} data-testid="nav-topic-management">
             Topics
