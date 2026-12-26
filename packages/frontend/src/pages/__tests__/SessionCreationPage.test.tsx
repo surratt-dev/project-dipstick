@@ -31,6 +31,7 @@ vi.mock("../../auth/AuthContext.js", () => ({
       sessionCreatedAt: "",
       expiresAt: "",
       canFacilitateSessions: true,
+      canAdministerTeams: false,
     },
     loading: false,
     refreshSession: vi.fn(),
@@ -69,7 +70,7 @@ function mockFetchSequence(...responses: Array<Partial<Response> & { jsonBody?: 
 // override in one test would leak into every later test. setSession() is the
 // only way tests change the auth state, and beforeEach restores the
 // zero-membership facilitator default the module-scope mock started with.
-const mockRefreshSession = vi.fn(async () => {});
+const mockRefreshSession = vi.fn(async () => null);
 
 const DEFAULT_SESSION: AuthSession = {
   user: { id: "fac-1", displayName: "Frankie Facilitator", email: "frankie@test.com" },
@@ -77,6 +78,7 @@ const DEFAULT_SESSION: AuthSession = {
   sessionCreatedAt: "",
   expiresAt: "",
   canFacilitateSessions: true,
+  canAdministerTeams: false,
 };
 
 function setSession(overrides: Partial<AuthSession> | null) {
@@ -663,6 +665,22 @@ describe("facilitator-session-entry-point: re-sync on a role-denied picker (D5a)
     expect(mockRefreshSession).toHaveBeenCalledTimes(1);
   });
 
+  // admin-landing-team-directory (#202) task 0.4: the page ignores the resolved value, so the
+  // return-type change in 3.1 cannot change what it renders. Green before the change.
+  it.each([
+    ["undefined", undefined],
+    ["null", null],
+    ["a session", { user: { id: "x" }, teamMemberships: [] }],
+  ])("(i) a 403 still shows the error state when refreshSession resolves to %s (#202 0.4)", async (_label, resolved) => {
+    (mockRefreshSession as unknown as { mockResolvedValueOnce: (v: unknown) => void }).mockResolvedValueOnce(resolved);
+    setSession({ teamMemberships: HOME_MEMBERSHIPS });
+    mockFetchSequence(FORBIDDEN_403);
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId("picker-error")).toBeInTheDocument());
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+  });
+
   it("(i) a network error from eligible-teams does not call refreshSession", async () => {
     global.fetch = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch"));
     renderPage();
@@ -722,7 +740,7 @@ describe("facilitator-session-entry-point: re-sync on a role-denied picker (D5a)
     await waitFor(() => expect(screen.getByTestId("picker-error")).toBeInTheDocument());
     expect(mockRefreshSession).toHaveBeenCalledTimes(1);
 
-    const refreshB = vi.fn(async () => {});
+    const refreshB = vi.fn(async () => null);
     vi.mocked(useAuth).mockReturnValue({
       session: { ...DEFAULT_SESSION, teamMemberships: HOME_MEMBERSHIPS },
       loading: false,

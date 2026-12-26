@@ -92,8 +92,10 @@ export type {
   AuthError,
   DevLoginOption,
   DevLoginOptionsResponse,
+  AdminTeamSummary,
+  AdminTeamsResponse,
 } from "./types/auth.js";
-export { buildJoinLinkPath } from "./types/auth.js";
+export { buildJoinLinkPath, resolveLanding } from "./types/auth.js";
 export type {
   TeamAccessGrant,
   SessionSubscriberGrant,

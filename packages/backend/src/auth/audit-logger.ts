@@ -148,6 +148,19 @@ export type AuditEventName =
   // session content are denied and logged by content endpoint handlers (Group 5).
   | "admin.membership_list_accessed"
   | "admin.team_detail_accessed"
+  // admin.teams_listed: admin-landing-team-directory (#202) design D5. DURABLE
+  // and FAIL-CLOSED: one row per 200 of GET /api/v1/admin/teams (the first
+  // call that enumerates every team), written before the response, a failed
+  // insert is a generic 500 with no data. team_id NULL; metadata EXACTLY
+  // { team_count } (no ids, no names).
+  | "admin.teams_listed"
+  // admin.teams_list_denied: #202 design D4. DURABLE and FAIL-OPEN, one row
+  // per 403 ADMIN_AREA_ONLY from GET /api/v1/admin/teams, bounded per actor by
+  // the shared denial-audit limiter (shared with the default-topics family:
+  // a SIEM rule keyed on topic.denial_audit_suppressed now also sees
+  // family "/api/v1/admin/teams"). team_id NULL; metadata { endpoint (method
+  // plus route TEMPLATE), http_status, reason, correlation_id }.
+  | "admin.teams_list_denied"
   | "admin.session_content_denied"
   // admin.topic_config_accessed: 232-topic-002-admin-read-audit-no-manager
   // (#232), design.md D5, as amended by 208-member-admin-topic-writes

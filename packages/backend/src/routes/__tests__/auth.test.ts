@@ -2373,6 +2373,219 @@ describe("authRoutes", () => {
     });
   });
 
+  // ---------------------------------------------------------------------------
+  // admin-landing-team-directory (#202) task 0.1a: CHARACTERIZATION of the
+  // non-admin rows (7 to 13) of the S-L routing matrix at the OIDC callback,
+  // written and passing on the UNMODIFIED callback, committed before the
+  // refactor. Hard gate (Executive): these pass unchanged after the callback
+  // calls resolveLanding. Measured constants (the S-L table matches):
+  //   - the callback issues exactly ONE 302 for every non-admin row; the
+  //     second hop of row 7 (/no-team -> /sessions/new) is client-side and is
+  //     characterized in the frontend landing-characterization test (0.1b).
+  //   - the membership lookup runs only when no join/returnTo redirect exists.
+  // ---------------------------------------------------------------------------
+  describe("landing matrix characterization, non-admin rows 7 to 13 (#202 0.1a)", () => {
+    const CALLBACK_HOPS = 1;
+    const TEAM_ID = "team-landing-1";
+    const RETURN_TO = "/team/9f8b1a2c-3d4e-4f5a-8b6c-7d8e9f0a1b2c";
+
+    function stateWithReturnTo(returnTo: string) {
+      mockRedisGetdel.mockResolvedValue(
+        JSON.stringify({ nonce: "n", codeVerifier: "cv", returnTo, createdAt: new Date().toISOString() }),
+      );
+    }
+
+    const zeroMembershipRows: Array<[string, number, GlobalRole, string]> = [
+      ["row 7: facilitator, 0 memberships", 7, "facilitator", "/no-team"],
+      ["row 9: senior_engineer, 0 memberships", 9, "senior_engineer", "/no-team"],
+      ["row 9: engineer (default role), 0 memberships", 9, "engineer", "/no-team"],
+      ["row 10: engineering_manager, 0 memberships", 10, "engineering_manager", "/no-team"],
+      // row 12: every membership removed; the live query filters removed_at, so it returns no rows.
+      ["row 12: facilitator, only removed memberships", 12, "facilitator", "/no-team"],
+      ["row 12: senior_engineer, only removed memberships", 12, "senior_engineer", "/no-team"],
+      ["row 12: engineering_manager, only removed memberships", 12, "engineering_manager", "/no-team"],
+      ["row 12: engineer, only removed memberships", 12, "engineer", "/no-team"],
+    ];
+
+    it.each(zeroMembershipRows)("%s -> %s redirect, one hop", async (_label, _row, globalRole, destination) => {
+      setupValidCallbackMocks({ globalRole, teamMemberships: [] });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe(`http://localhost:5173${destination}`);
+      expect(CALLBACK_HOPS).toBe(1);
+      // The membership query is the only routing input and keeps its active-membership predicate.
+      const membershipCall = mockDbQuery.mock.calls.find((c) => String(c[0]).includes("FROM team_memberships"));
+      expect(String(membershipCall?.[0])).toContain("removed_at IS NULL");
+    });
+
+    const withMembershipRows: Array<[string, GlobalRole]> = [
+      ["row 8: facilitator, 1+ memberships", "facilitator"],
+      ["row 11: engineering_manager, 1+ memberships", "engineering_manager"],
+      ["row 11: senior_engineer, 1+ memberships", "senior_engineer"],
+      ["row 11: engineer, 1+ memberships", "engineer"],
+    ];
+
+    it.each(withMembershipRows)("%s -> /team/:id, one hop", async (_label, globalRole) => {
+      setupValidCallbackMocks({ globalRole, teamMemberships: [{ team_id: TEAM_ID }, { team_id: "team-landing-2" }] });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe(`http://localhost:5173/team/${TEAM_ID}`);
+    });
+
+    it.each<[string, GlobalRole]>([
+      ["row 13: facilitator", "facilitator"],
+      ["row 13: senior_engineer", "senior_engineer"],
+      ["row 13: engineer", "engineer"],
+    ])("%s with a valid returnTo -> the returnTo, no membership query", async (_label, globalRole) => {
+      setupValidCallbackMocksNoMembershipFallback();
+      mockResolveOrCreateAccount.mockResolvedValue(makeResolvedUser({ globalRole }));
+      stateWithReturnTo(RETURN_TO);
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe(`http://localhost:5173${RETURN_TO}`);
+      expect(mockDbQuery.mock.calls.some((c) => String(c[0]).includes("FROM team_memberships"))).toBe(false);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // admin-landing-team-directory (#202) task 2.3: S-L matrix rows 1 to 6, 12 and 13's administrator
+  // cases at the callback, through resolveLanding. The non-admin characterization above passes
+  // unchanged alongside these.
+  // ---------------------------------------------------------------------------
+  describe("landing matrix, administrator rows at the callback (#202 2.3)", () => {
+    const RETURN_TO = "/team/9f8b1a2c-3d4e-4f5a-8b6c-7d8e9f0a1b2c";
+
+    it("row 1: an administrator with no membership lands on /admin in one hop, never /no-team", async () => {
+      setupValidCallbackMocks({ globalRole: "application_admin", teamMemberships: [] });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe("http://localhost:5173/admin");
+      expect(res.headers.location).not.toContain("no-team");
+    });
+
+    it("row 1: the administrator test adds no database query (only the membership lookup runs)", async () => {
+      setupValidCallbackMocks({ globalRole: "application_admin", teamMemberships: [] });
+      const app = await buildApp();
+      await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(mockDbQuery.mock.calls.filter((c) => /FROM users|global_role/i.test(String(c[0])))).toHaveLength(0);
+      expect(mockDbQuery.mock.calls.filter((c) => /FROM team_memberships/i.test(String(c[0])))).toHaveLength(1);
+    });
+
+    it("row 2: an administrator redeeming a join link goes to the join target, not /admin", async () => {
+      setupValidCallbackMocksNoMembershipFallback();
+      mockResolveOrCreateAccount.mockResolvedValue(makeResolvedUser({ globalRole: "application_admin" }));
+      mockRedisGetdel.mockResolvedValue(
+        JSON.stringify({ nonce: "n", codeVerifier: "cv", pendingJoinToken: "join-tok-1", createdAt: new Date().toISOString() }),
+      );
+      mockDbQuery.mockResolvedValueOnce({
+        rows: [{ id: "link-1", team_id: "team-joined", expires_at: new Date(Date.now() + 3600_000), revoked_at: null }],
+      });
+      queueJoinFlowDbConnects([{ id: "membership-1" }]);
+      mockDbQuery.mockResolvedValueOnce({ rows: [] });
+
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe("http://localhost:5173/team/team-joined?newMember=true");
+    });
+
+    it("row 3: an administrator with a valid returnTo goes to the returnTo", async () => {
+      setupValidCallbackMocksNoMembershipFallback();
+      mockResolveOrCreateAccount.mockResolvedValue(makeResolvedUser({ globalRole: "application_admin" }));
+      mockRedisGetdel.mockResolvedValue(
+        JSON.stringify({ nonce: "n", codeVerifier: "cv", returnTo: RETURN_TO, createdAt: new Date().toISOString() }),
+      );
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.headers.location).toBe(`http://localhost:5173${RETURN_TO}`);
+    });
+
+    it.each(["//evil.example", "/\\evil.example", "https://evil.example"])(
+      "row 3: a rejected returnTo %s is never stored, so the administrator falls through to /admin",
+      async (hostile) => {
+        // validateReturnTo is the sole validator and its allow-list is unchanged (D8).
+        const debug = vi.fn();
+        expect(validateReturnTo(hostile, { debug } as unknown as FastifyBaseLogger)).toBeNull();
+
+        // /auth/login stores no returnTo for it ...
+        const loginApp = await buildApp();
+        await loginApp.inject({ method: "GET", url: "/auth/login?returnTo=" + encodeURIComponent(hostile) });
+        const stored = JSON.parse(mockRedisSetex.mock.calls[0]![2] as string);
+        expect(stored.returnTo).toBeUndefined();
+
+        // ... so the callback, handed that state, lands on /admin and never on the raw value.
+        setupValidCallbackMocks({ globalRole: "application_admin", teamMemberships: [] });
+        mockRedisGetdel.mockResolvedValue(JSON.stringify({ ...stored, createdAt: new Date().toISOString() }));
+        const app = await buildApp();
+        const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+        expect(res.headers.location).toBe("http://localhost:5173/admin");
+        expect(res.headers.location).not.toContain("evil");
+      },
+    );
+
+    it("row 4: an administrator with one membership lands on /team/:id", async () => {
+      setupValidCallbackMocks({ globalRole: "application_admin", teamMemberships: [{ team_id: "team-a" }] });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.headers.location).toBe("http://localhost:5173/team/team-a");
+    });
+
+    it("row 5: an administrator with several memberships lands on one of their teams", async () => {
+      setupValidCallbackMocks({
+        globalRole: "application_admin",
+        teamMemberships: [{ team_id: "team-a" }, { team_id: "team-b" }],
+      });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(["http://localhost:5173/team/team-a", "http://localhost:5173/team/team-b"]).toContain(res.headers.location);
+    });
+
+    it("row 6: combined admin and facilitator claims resolve to application_admin and land on /admin", async () => {
+      // account-resolver keeps the highest-precedence role (admin) and discards facilitator.
+      setupValidCallbackMocks({ globalRole: "application_admin", teamMemberships: [] });
+      mockResolveOrCreateAccount.mockResolvedValue(
+        makeResolvedUser({ globalRole: "application_admin", roles: ["application_admin", "facilitator"] }),
+      );
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.headers.location).toBe("http://localhost:5173/admin");
+    });
+
+    it("row 12: an administrator whose memberships are all removed lands on /admin", async () => {
+      setupValidCallbackMocks({ globalRole: "application_admin", teamMemberships: [] });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.headers.location).toBe("http://localhost:5173/admin");
+      expect(String(mockDbQuery.mock.calls.find((c) => /FROM team_memberships/.test(String(c[0])))?.[0])).toContain(
+        "removed_at IS NULL",
+      );
+    });
+
+    it("the server still sends a zero-membership facilitator to /no-team (the facilitator step is client-side)", async () => {
+      setupValidCallbackMocks({ globalRole: "facilitator", teamMemberships: [] });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.headers.location).toBe("http://localhost:5173/no-team");
+    });
+  });
+
   describe("POST /auth/logout", () => {
     it("should return 401 when no session", async () => {
       const app = await buildApp({ userId: undefined });
@@ -2617,6 +2830,79 @@ describe("authRoutes", () => {
       const res = await app.inject({ method: "GET", url: "/auth/session" });
 
       expect(res.json().canFacilitateSessions).toBe(false);
+    });
+
+    // admin-landing-team-directory (#202) tasks 2.1 and 2.2.
+    describe("canAdministerTeams and no-store (#202)", () => {
+      const ROLES = ["application_admin", "engineering_manager", "facilitator", "senior_engineer", "engineer"] as const;
+      const sessionRows = (role: string) => {
+        mockDbQuery
+          .mockResolvedValueOnce({
+            rows: [{ id: "user-1", display_name: "Alice", email: "alice@example.com", global_role: role }],
+          })
+          .mockResolvedValueOnce({ rows: [] });
+      };
+
+      it.each(ROLES)("%s: canAdministerTeams is true only for application_admin, and never with canFacilitateSessions", async (role) => {
+        sessionRows(role);
+        const app = await buildApp({ sessionCreatedAt: new Date().toISOString() });
+        const body = (await app.inject({ method: "GET", url: "/auth/session" })).json();
+
+        expect(body.canAdministerTeams).toBe(role === "application_admin");
+        expect(body.canFacilitateSessions).toBe(role === "facilitator");
+        expect(body.canAdministerTeams && body.canFacilitateSessions).toBe(false);
+      });
+
+      it.each(ROLES)("%s: the response carries exactly the documented keys and no raw role", async (role) => {
+        sessionRows(role);
+        const app = await buildApp({ sessionCreatedAt: new Date().toISOString() });
+        const body = (await app.inject({ method: "GET", url: "/auth/session" })).json();
+
+        expect(Object.keys(body).sort()).toEqual(
+          ["canAdministerTeams", "canFacilitateSessions", "expiresAt", "sessionCreatedAt", "teamMemberships", "user"].sort(),
+        );
+        expect(Object.keys(body.user).sort()).toEqual(["displayName", "email", "id"]);
+        expect(JSON.stringify(body)).not.toContain("globalRole");
+        expect(JSON.stringify(body)).not.toContain("global_role");
+        for (const value of Object.values(body)) expect(ROLES as readonly unknown[]).not.toContain(value);
+      });
+
+      it("reads users once and computes both flags from that one row", async () => {
+        sessionRows("application_admin");
+        const app = await buildApp({ sessionCreatedAt: new Date().toISOString() });
+        await app.inject({ method: "GET", url: "/auth/session" });
+
+        const userReads = mockDbQuery.mock.calls.filter((c) => /FROM users/i.test(String(c[0])));
+        expect(userReads).toHaveLength(1);
+      });
+
+      it("is live: a role changed in the database between two calls on one session is reflected", async () => {
+        sessionRows("engineer");
+        const app = await buildApp({ sessionCreatedAt: new Date().toISOString() });
+        expect((await app.inject({ method: "GET", url: "/auth/session" })).json().canAdministerTeams).toBe(false);
+
+        sessionRows("application_admin");
+        expect((await app.inject({ method: "GET", url: "/auth/session" })).json().canAdministerTeams).toBe(true);
+
+        sessionRows("facilitator");
+        expect((await app.inject({ method: "GET", url: "/auth/session" })).json().canAdministerTeams).toBe(false);
+      });
+
+      it("sends Cache-Control: no-store on the 200 and on the 401s", async () => {
+        sessionRows("application_admin");
+        const app = await buildApp({ sessionCreatedAt: new Date().toISOString() });
+        expect((await app.inject({ method: "GET", url: "/auth/session" })).headers["cache-control"]).toBe("no-store");
+
+        mockDbQuery.mockResolvedValueOnce({ rows: [] });
+        const userGone = await app.inject({ method: "GET", url: "/auth/session" });
+        expect(userGone.statusCode).toBe(401);
+        expect(userGone.headers["cache-control"]).toBe("no-store");
+
+        const anon = await buildApp({ userId: undefined });
+        const anonRes = await anon.inject({ method: "GET", url: "/auth/session" });
+        expect(anonRes.statusCode).toBe(401);
+        expect(anonRes.headers["cache-control"]).toBe("no-store");
+      });
     });
 
     it("4.5: a global_role change between two calls within the same session lifetime is reflected on the second call", async () => {

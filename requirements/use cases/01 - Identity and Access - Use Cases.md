@@ -107,7 +107,7 @@
 - UC: Join a Team — the next step a new user without a team will likely take.
 
 ## Notes
-- The application should not silently drop a user into a blank state with no explanation. The no-team landing state should be informative.
+- The application should not silently drop a user into a blank state with no explanation. The no-team landing state should be informative. (Traceability, #202: an Application Admin with no team membership is not shown the no-team page; their informative state is the team directory at `/admin`.)
 - The identity attribute used to uniquely identify a user (e.g., email, subject claim) is an implementation concern; it must be stable across sign-ins.
 
 ---

@@ -179,6 +179,7 @@ function makeSession(overrides: Partial<AuthSession> = {}): AuthSession {
     sessionCreatedAt: "",
     expiresAt: "",
     canFacilitateSessions: true,
+    canAdministerTeams: false,
     ...overrides,
   };
 }
@@ -187,7 +188,7 @@ function setSession(session: AuthSession) {
   vi.mocked(useAuth).mockReturnValue({
     loading: false,
     session,
-    refreshSession: vi.fn(async () => {}),
+    refreshSession: vi.fn(async () => null),
   });
 }
 
@@ -300,6 +301,7 @@ describe("TeamPage — facilitator entry point (facilitator-session-entry-point)
     setSession(
       makeSession({
         canFacilitateSessions: false,
+        canAdministerTeams: false,
         teamMemberships: [{ teamId: "t1", teamName: "Alpha", role: "engineering_manager" }],
       }),
     );

@@ -1175,3 +1175,36 @@ describe("AuthContext is refreshed after a successful role change", () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// admin-landing-team-directory (#202) task 0.4: CHARACTERIZATION. MemberManagement ignores
+// refreshSession's result, so changing its return type from Promise<void> to
+// Promise<AuthSession | null> (task 3.1) cannot change its behaviour. Green before the change.
+// ---------------------------------------------------------------------------
+describe("MemberManagement ignores the value refreshSession resolves to (#202 0.4)", () => {
+  it.each([
+    ["undefined", undefined],
+    ["null", null],
+    ["a session", { user: { id: "a" }, teamMemberships: [] }],
+  ])("a role change still confirms when refreshSession resolves to %s", async (_label, resolved) => {
+    const refreshSession = vi.fn().mockResolvedValue(resolved);
+    mockAuthAs({ refreshSession });
+
+    const ok = (body: unknown) =>
+      ({ ok: true, status: 200, json: () => Promise.resolve(body) }) as unknown as Response;
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(ok(membersResponseWithAssignRoles))
+      .mockResolvedValueOnce(
+        ok({ member: { userId: "u1", displayName: "Alice", email: "alice@test.com", role: "engineering_manager" } }),
+      )
+      .mockResolvedValueOnce(ok(membersResponseWithAssignRoles));
+
+    render(<MemberManagement teamId="team-1" />);
+    await waitFor(() => expect(screen.getByTestId("role-select-u1")).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId("role-select-u1"), { target: { value: "engineering_manager" } });
+
+    await waitFor(() => expect(refreshSession).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/is now/));
+  });
+});

@@ -10,6 +10,7 @@ import { facilitatorSessionRoutes } from "./facilitator-sessions.js";
 import { actionItemRoutes } from "./action-items.js";
 import { topicRoutes } from "./topics.js";
 import { adminDefaultTopicRoutes } from "./admin-default-topics.js";
+import { adminTeamsRoutes } from "./admin-teams.js";
 import { registerTemplateConstraintErrorHandler } from "../teams/template-constraint-violation.js";
 
 // ---------------------------------------------------------------------------
@@ -42,4 +43,6 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // admin-default-topic-maintenance (#216): the seven /api/v1/admin/default-topics
   // routes. Outside the #188 team-scoped topic routes by construction.
   await app.register(adminDefaultTopicRoutes);
+  // admin-landing-team-directory (#202): GET /api/v1/admin/teams, the administrator's team list.
+  await app.register(adminTeamsRoutes);
 }

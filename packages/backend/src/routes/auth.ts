@@ -22,6 +22,7 @@ import {
 } from "../teams/template-constraint-violation.js";
 import { isTemplateTeam, writeTemplateAccessDenial } from "../teams/template-team-guard.js";
 import { MissingClaimError } from "../auth/errors.js";
+import { isApplicationAdmin } from "../auth/role-map.js";
 import { sanitizeOidcError } from "../auth/oidc-error-sanitizer.js";
 import { writeSessionInvalidatedAuditRow } from "../auth/session-invalidation-audit.js";
 import { writeFailOpenAuditRow } from "../auth/fail-open-audit-write.js";
@@ -29,6 +30,7 @@ import { withAuditTransaction } from "../auth/audit-write-transaction.js";
 import { resolveJoinLandingPath } from "../auth/join-landing-path.js";
 import { resolveActorGlobalRole } from "../realtime/connection-reauthorization.js";
 import { UUID_PATTERN_SOURCE } from "./uuid.js";
+import { resolveLanding } from "@dipstick/shared";
 import type { AuthSession, DevLoginOption, DevLoginOptionsResponse } from "@dipstick/shared";
 
 const STATE_TTL_SECONDS = 600; // 10 minutes
@@ -586,12 +588,18 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
            LIMIT 1`,
           [user.id],
         );
-        if ((membershipsResult.rows as { team_id: string }[]).length > 0) {
-          const firstTeam = membershipsResult.rows[0] as { team_id: string };
-          redirectUrl = `/team/${firstTeam.team_id}`;
-        } else {
-          redirectUrl = "/no-team";
-        }
+        const firstTeam = (membershipsResult.rows as { team_id: string }[])[0];
+        // admin-landing-team-directory (#202) design D1: the precedence lives in ONE place,
+        // resolveLanding (packages/shared, the marked doc comment). The administrator test
+        // reuses the already-resolved user.globalRole: no extra query. canFacilitateSessions is
+        // false ON PURPOSE: the server does not evaluate the facilitator step (that carve-out is
+        // enforced client-side), so a zero-membership facilitator still gets /no-team here and the
+        // client moves them on, exactly as before this change. Do not "fix" it.
+        redirectUrl = resolveLanding({
+          firstTeamId: firstTeam?.team_id ?? null,
+          canAdministerTeams: isApplicationAdmin(user.globalRole),
+          canFacilitateSessions: false,
+        });
       }
 
       await request.session.save();
@@ -753,6 +761,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   // GET /auth/session
   app.get("/session", async (request, reply) => {
+    // admin-landing-team-directory (#202) task 2.2: this response now carries a role-derived flag
+    // (canAdministerTeams), so no intermediary or browser cache may keep it. Set before any return.
+    reply.header("Cache-Control", "no-store");
     const session = request.session as unknown as SessionData;
 
     if (!session?.userId) {
@@ -826,6 +837,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       // session blob (session.* here is the Redis-backed SessionData, which
       // deliberately never carries global_role).
       canFacilitateSessions: user.global_role === "facilitator",
+      // admin-landing-team-directory (#202) design D3: a UX routing hint, not
+      // access control (the endpoint is the gate). Computed from the SAME
+      // single users row as canFacilitateSessions above (no second read), so
+      // the two flags cannot disagree. NEVER expose global_role itself.
+      canAdministerTeams: isApplicationAdmin(user.global_role),
     };
 
     return reply.send(authSession);

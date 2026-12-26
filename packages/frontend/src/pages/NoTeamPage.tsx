@@ -1,4 +1,5 @@
 import { Navigate } from "react-router-dom";
+import { resolveLanding } from "@dipstick/shared";
 import { useAuth } from "../auth/AuthContext.js";
 import { SignOutButton } from "../components/SignOutButton.js";
 import { AuthLoadingPage } from "./AuthLoadingPage.js";
@@ -14,26 +15,21 @@ export function NoTeamPage() {
     return <AuthLoadingPage />;
   }
 
-  // Task 6 — Bookmark guard: if the user has joined a team since this page
-  // was last rendered, redirect them to their team view. This covers the
-  // scenario where a user bookmarks /no-team and returns after joining a team.
-  // Reads live session state — the session is re-fetched on each mount via
-  // AuthContext.
-  if (session && session.teamMemberships.length > 0) {
-    return (
-      <Navigate to={`/team/${session.teamMemberships[0]!.teamId}`} replace />
-    );
-  }
-
-  // session-creation-existing-team design.md Decision D5's routing carve-out:
-  // a zero-membership facilitator must reach the session-creation entry point,
-  // never the participant-facing /no-team copy. The OIDC callback's
-  // server-side redirect (packages/backend/src/routes/auth.ts) only looks at
-  // team_memberships and sends every zero-membership user here regardless of
-  // facilitator status, so this client-side guard is the actual enforcement
-  // point for the carve-out on the real sign-in path.
-  if (session && session.canFacilitateSessions) {
-    return <Navigate to="/sessions/new" replace />;
+  // The landing precedence is resolveLanding's (packages/shared, see its doc comment), the same
+  // function the OIDC callback and AuthenticatedLanding call; this page does not re-implement it.
+  // Anything other than "/no-team" means this user does not belong here (a bookmark after joining a
+  // team, a zero-membership facilitator, or an administrator), so redirect BEFORE any participant
+  // markup is produced: an administrator must never see "ask your facilitator for a join link".
+  // Reads live session state, re-fetched on each mount via AuthContext.
+  if (session) {
+    const destination = resolveLanding({
+      firstTeamId: session.teamMemberships[0]?.teamId ?? null,
+      canAdministerTeams: session.canAdministerTeams,
+      canFacilitateSessions: session.canFacilitateSessions,
+    });
+    if (destination !== "/no-team") {
+      return <Navigate to={destination} replace />;
+    }
   }
 
   return (

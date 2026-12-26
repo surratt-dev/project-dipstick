@@ -126,3 +126,80 @@ describe("limiter store errors", () => {
     vi.doUnmock("../denial-audit-limiter.js");
   });
 });
+
+// admin-landing-team-directory (#202) tasks 2.4 and 2.5: the optional family, operation and reason.
+describe("optional family, operation and reason (#202)", () => {
+  const TEAMS_FAMILY = "/api/v1/admin/teams";
+  // The test above this block ends with a vi.doMock that makes the limiter module throw on import;
+  // put the shared mock back so these tests exercise the real branching again.
+  beforeEach(() => {
+    vi.resetModules();
+    vi.doMock("../denial-audit-limiter.js", () => ({
+      admitDenialAudit: (...a: unknown[]) => m.admit(...a),
+      DENIAL_AUDIT_LIMIT: { limit: 10, windowMs: 60_000 },
+    }));
+  });
+
+  const teamsParams = {
+    ...params,
+    method: "GET",
+    routeTemplate: "/api/v1/admin/teams",
+    family: TEAMS_FAMILY,
+    operation: "admin.teams_list_denied" as const,
+    reason: "ADMIN_AREA_ONLY",
+  };
+
+  it("defaults unchanged: omitting the parameters gives exactly the default-topics row, event and suppression events", async () => {
+    await recordMaintenanceDenial(params);
+    expect(m.write.mock.calls[0]![0]).toMatchObject({
+      operation: "topic.default_maintenance_denied",
+      reason: "DEFAULT_MAINTENANCE_ADMIN_ONLY",
+    });
+    expect(events()[0]).toEqual({
+      event: "topic.default_maintenance_denied",
+      fields: expect.objectContaining({ reason: "DEFAULT_MAINTENANCE_ADMIN_ONLY" }),
+    });
+
+    m.emit.mockClear();
+    m.admit.mockResolvedValue({ allowed: false, reason: "limit", count: 11, firstSuppressed: true });
+    await recordMaintenanceDenial(params);
+    expect(events()[0]!.fields).toMatchObject({ family: ADMIN_DEFAULT_TOPICS_FAMILY });
+
+    m.emit.mockClear();
+    m.admit.mockResolvedValue({ allowed: false, reason: "limiter_error" });
+    await recordMaintenanceDenial({ ...params, nowMs: 10 });
+    expect(events()[0]!.fields).toMatchObject({ family: ADMIN_DEFAULT_TOPICS_FAMILY });
+  });
+
+  it("the teams values reach the row and the emitted event", async () => {
+    await recordMaintenanceDenial(teamsParams);
+    expect(m.write.mock.calls[0]![0]).toMatchObject({
+      operation: "admin.teams_list_denied",
+      endpoint: "GET /api/v1/admin/teams",
+      reason: "ADMIN_AREA_ONLY",
+      teamId: null,
+      extraMetadata: { correlation_id: "corr" },
+    });
+    expect(events()).toEqual([
+      { event: "admin.teams_list_denied", fields: expect.objectContaining({ reason: "ADMIN_AREA_ONLY", httpStatus: 403 }) },
+    ]);
+  });
+
+  it("the teams family reaches BOTH suppression events (limit and limiter_error)", async () => {
+    m.admit.mockResolvedValue({ allowed: false, reason: "limit", count: 11, firstSuppressed: true });
+    await recordMaintenanceDenial(teamsParams);
+    expect(events()[0]).toEqual({
+      event: "topic.denial_audit_suppressed",
+      fields: { actorUserId: "u1", family: TEAMS_FAMILY, reason: "limit", suppressedCount: 1 },
+    });
+
+    m.emit.mockClear();
+    m.admit.mockResolvedValue({ allowed: false, reason: "limiter_error" });
+    await recordMaintenanceDenial({ ...teamsParams, nowMs: 20 });
+    expect(events()[0]).toEqual({
+      event: "topic.denial_audit_suppressed",
+      fields: { actorUserId: "u1", family: TEAMS_FAMILY, reason: "limiter_error" },
+    });
+    expect(m.write).not.toHaveBeenCalled();
+  });
+});
