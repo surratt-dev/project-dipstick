@@ -57,7 +57,7 @@ Accepted: O1 (gate first), O2 (guard and page before landing wiring), O3 (fixtur
 
 - [x] 4.1 Compare against 0.2: an administrator viewing `/team/:id` writes exactly the baseline `audit_log` operations and counts and sends no member-visible signal; role-change and EM-add visibility to members unchanged. Extend (F1): the four member-management endpoints admit a non-member application admin and otherwise only their documented roles, and no response body contains votes, trend or action items; `GET /teams/<template id>/members` returns nothing odd
 - [x] 4.2 Grep `LANDING-PRECEDENCE:` exactly once; confirm `/auth/session` has no `globalRole`
-- [ ] 4.3 Run the structural tests (`audit-log-reader` unchanged, `team-template-guard`, topic-write guards) and the full backend and frontend suites
+- [x] 4.3 *(structural tests pass; full backend run has 35 failures that are identical on the unmodified code, all in template/default-topic suites, see the PR notes.)* Run the structural tests (`audit-log-reader` unchanged, `team-template-guard`, topic-write guards) and the full backend and frontend suites
 
 ## 5. Docs, sync, PR
 
