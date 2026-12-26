@@ -590,7 +590,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         );
         const firstTeam = (membershipsResult.rows as { team_id: string }[])[0];
         // admin-landing-team-directory (#202) design D1: the precedence lives in ONE place,
-        // resolveLanding (packages/shared, marker LANDING-PRECEDENCE:). The administrator test
+        // resolveLanding (packages/shared, the marked doc comment). The administrator test
         // reuses the already-resolved user.globalRole: no extra query. canFacilitateSessions is
         // false ON PURPOSE: the server does not evaluate the facilitator step (that carve-out is
         // enforced client-side), so a zero-membership facilitator still gets /no-team here and the

@@ -1,6 +1,9 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { AuthProvider, useAuth } from "./auth/AuthContext.js";
+import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { AuthProvider } from "./auth/AuthContext.js";
 import { ProtectedRoute } from "./auth/ProtectedRoute.js";
+import { AuthenticatedLanding } from "./auth/AuthenticatedLanding.js";
+import { AdminRoute } from "./auth/AdminRoute.js";
+import { AdminLandingPage } from "./pages/AdminLandingPage.js";
 import { NoTeamPage } from "./pages/NoTeamPage.js";
 import { TeamPage } from "./pages/TeamPage.js";
 import { AuthErrorPage } from "./pages/AuthErrorPage.js";
@@ -17,31 +20,6 @@ import { EmActionItemsPage } from "./pages/EmActionItemsPage.js";
 import { SessionCreationPage } from "./pages/SessionCreationPage.js";
 import { DraftSessionHost } from "./pages/DraftSessionHost.js";
 import { TopicManagementRoute } from "./pages/TopicManagementPage.js";
-
-// session-creation-existing-team design.md Decision D5. Routing carve-out
-// order:
-//   1. teamMemberships.length > 0 -> existing team-view routing (unchanged).
-//   2. Else, canFacilitateSessions === true -> session-creation entry point.
-//   3. Else -> /no-team (unchanged participant-facing copy).
-function AuthenticatedLanding() {
-  const { session, loading } = useAuth();
-
-  if (loading) {
-    return <AuthLoadingPage />;
-  }
-
-  if (!session) return null;
-
-  if (session.teamMemberships.length > 0) {
-    return <Navigate to={`/team/${session.teamMemberships[0]!.teamId}`} replace />;
-  }
-
-  if (session.canFacilitateSessions) {
-    return <Navigate to="/sessions/new" replace />;
-  }
-
-  return <Navigate to="/no-team" replace />;
-}
 
 export function App() {
   return (
@@ -84,6 +62,19 @@ export function App() {
               <ProtectedRoute>
                 <NoTeamPage />
               </ProtectedRoute>
+            }
+          />
+          {/*
+           * admin-landing-team-directory (#202): the administrator's team directory. Outside any
+           * shared navigation layout (like /no-team). AdminRoute is the single admin-vs-not
+           * decision; it is a UX gate only, GET /api/v1/admin/teams is the real one.
+           */}
+          <Route
+            path="/admin"
+            element={
+              <AdminRoute>
+                <AdminLandingPage />
+              </AdminRoute>
             }
           />
           <Route
