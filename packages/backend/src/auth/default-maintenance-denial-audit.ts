@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
-import { emitAuditEvent } from "./audit-logger.js";
+import { emitAuditEvent, type AuditEventName } from "./audit-logger.js";
 import { writeFailOpenTopicAuditRow } from "./fail-open-topic-audit.js";
 
 // ---------------------------------------------------------------------------
@@ -22,6 +22,10 @@ import { writeFailOpenTopicAuditRow } from "./fail-open-topic-audit.js";
 
 /** The route-family label carried by this seam's log-only suppression events. */
 export const ADMIN_DEFAULT_TOPICS_FAMILY = "/api/v1/admin/default-topics";
+
+/** The default denial operation and reason: today's default-topics values (the seam's defaults). */
+const DEFAULT_DENIAL_OPERATION: AuditEventName = "topic.default_maintenance_denied";
+const DEFAULT_DENIAL_REASON = "DEFAULT_MAINTENANCE_ADMIN_ONLY";
 
 /** In-process memory of the last limiter_error event per actor (once per window). */
 const lastLimiterErrorEventMs = new Map<string, number>();
@@ -49,8 +53,21 @@ export async function recordMaintenanceDenial(params: {
   routeTemplate: string;
   correlationId: string;
   nowMs?: number;
+  /**
+   * admin-landing-team-directory (#202): the route family, denial operation and reason are
+   * optional and default to the default-topics values, so every existing call is unchanged. They
+   * apply at EVERY use below (the row, the emitted event, and both suppression events). They must
+   * come from call-site constants, NEVER from the request (log injection and audit bloat); the
+   * metadata `endpoint` is the method plus the route TEMPLATE only, never request.url.
+   */
+  family?: string;
+  operation?: AuditEventName;
+  reason?: string;
 }): Promise<void> {
   const { log, actorUserId, actorGlobalRole, actorIp, method, routeTemplate, correlationId } = params;
+  const family = params.family ?? ADMIN_DEFAULT_TOPICS_FAMILY;
+  const operation = params.operation ?? DEFAULT_DENIAL_OPERATION;
+  const reason = params.reason ?? DEFAULT_DENIAL_REASON;
   const nowMs = params.nowMs ?? Date.now();
   const endpoint = `${method} ${routeTemplate}`;
 
@@ -77,14 +94,14 @@ export async function recordMaintenanceDenial(params: {
         lastLimiterErrorEventMs.set(actorUserId, nowMs);
         emitAuditEvent(log, "topic.denial_audit_suppressed", {
           actorUserId,
-          family: ADMIN_DEFAULT_TOPICS_FAMILY,
+          family,
           reason: "limiter_error",
         });
       }
     } else if (admission.count !== undefined && shouldLogSuppressedCount(admission.count)) {
       emitAuditEvent(log, "topic.denial_audit_suppressed", {
         actorUserId,
-        family: ADMIN_DEFAULT_TOPICS_FAMILY,
+        family,
         reason: "limit",
         suppressedCount: admission.count,
       });
@@ -94,23 +111,23 @@ export async function recordMaintenanceDenial(params: {
 
   const written = await writeFailOpenTopicAuditRow({
     log,
-    operation: "topic.default_maintenance_denied",
+    operation,
     endpoint,
     httpStatus: 403,
-    reason: "DEFAULT_MAINTENANCE_ADMIN_ONLY",
+    reason,
     actorUserId,
     actorGlobalRole,
     actorIp,
     teamId: null,
     extraMetadata: { correlation_id: correlationId },
   });
-  emitAuditEvent(log, "topic.default_maintenance_denied", {
+  emitAuditEvent(log, operation, {
     actorUserId,
     actorGlobalRole: actorGlobalRole ?? "unknown",
     actorIp,
     endpoint,
     httpStatus: 403,
-    reason: "DEFAULT_MAINTENANCE_ADMIN_ONLY",
+    reason,
     correlationId,
     actorRoles: written.actorRoles,
     rowWritten: written.rowWritten,

@@ -105,7 +105,11 @@ describe("topic-write limiter import graph is an allow-list (#184 5.7)", () => {
       "auth/default-maintenance-denial-audit.ts",
     ]);
     expect(importersOf("auth/assign-defaults-audit.ts")).toEqual(["routes/topics.ts"]);
-    expect(importersOf("auth/default-maintenance-denial-audit.ts")).toEqual(["routes/admin-default-topics.ts"]);
+    // #202: routes/admin-teams.ts reuses the seam (extended in place with family/operation/reason).
+    expect(importersOf("auth/default-maintenance-denial-audit.ts")).toEqual([
+      "routes/admin-default-topics.ts",
+      "routes/admin-teams.ts",
+    ]);
   });
 
   it("the scan sees real imports (the allow-list is not vacuous)", () => {
