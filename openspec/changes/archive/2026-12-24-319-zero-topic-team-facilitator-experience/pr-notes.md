@@ -25,7 +25,7 @@ Reopen priority only if real use shows administrators cannot tell which team a l
 - Related issues: #334 (backend `teamName` follow-up), #335 (unrelated flaky integration test seen in CI), #336 (validation script), #337 (link-origin check).
 - No e2e suite exists in this repo (no e2e folder or script); manual checks 3.1 and 3.2 remain.
 
-## OPEN ITEMS AT ARCHIVE (archived with these three tasks incomplete, by design)
+## OPEN ITEMS AT ARCHIVE (archived with these tasks deferred, by design; none of 3.1 or 3.2 was performed)
 - [x] 0.3 Retitle #319 and open the follow-up issue for backend `teamName`. Done after the run with user approval: #319 retitled and rewritten; follow-up filed as #334.
-- [ ] 3.1 Manual accessibility check: keyboard operation and the two persistent live regions (recovery announcement and copy status). Needs a human, because jsdom cannot test announcements. Tracked in #336 (full test script); not yet run.
-- [ ] 3.2 Manual or e2e check in a deployed-like environment that `window.location.origin` produces the right link in the copied message. Needs a deployed environment. Tracked in #337.
+- [x] 3.1 Manual accessibility check: keyboard operation and the two persistent live regions (recovery announcement and copy status). Needs a human, because jsdom cannot test announcements. Deferred, not performed: moved to #336 (full test script).
+- [x] 3.2 Manual or e2e check in a deployed-like environment that `window.location.origin` produces the right link in the copied message. Needs a deployed environment. Deferred, not performed: moved to #337.

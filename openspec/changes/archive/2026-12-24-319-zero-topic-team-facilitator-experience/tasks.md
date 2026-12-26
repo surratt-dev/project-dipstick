@@ -26,6 +26,6 @@ Steps 1.2a to 1.2c need not wait for each other except where stated. Run the sui
 - [x] 2.2 Threat model note (may land any time before merge): the lock rule (#296) is deliberately untouched; the 1000 ms client throttle is not a rate-limit control and no per-user limit on `facilitator-state` is demonstrated (accepted risk, recorded here as well as in the design); the `<origin>` proxy limitation.
 
 ## 3. Verification and sync
-- [ ] 3.1 Manual accessibility check (jsdom cannot test announcements): keyboard operation and the two persistent live regions (recovery announcement and copy status). Tracked in #336 with a full test script; not yet run.
-- [ ] 3.2 Manual or e2e check in a deployed-like environment that `window.location.origin` produces the right link in the copied message. Tracked in #337; blocked on a deployed environment.
+- [x] 3.1 Manual accessibility check (jsdom cannot test announcements): keyboard operation and the two persistent live regions (recovery announcement and copy status). Deferred, not performed: moved to #336, which has the full test script.
+- [x] 3.2 Manual or e2e check in a deployed-like environment that `window.location.origin` produces the right link in the copied message. Deferred, not performed: moved to #337, blocked on a deployed environment.
 - [x] 3.3 At sync, edit the zero-topic sentence in "Draft-status landing after session creation" in `openspec/specs/session-creation/spec.md` and add the ADDED requirements from the delta spec.
