@@ -43,3 +43,18 @@ and change the UC-01 acceptance reference `L351` to `L353`. Record in the PR tha
 - 5.2: sync delta specs to `openspec/specs/` (after 0.0 and final key set).
 - 5.4: edit issue #202 (wording above).
 - 5.6: Devon Calloway archive sign-off.
+
+## PR description checklist (task 5.5, draft; no PR was opened)
+
+- **Known limitation:** administrators cannot facilitate (role precedence, #243): a user with both claims resolves to `application_admin`, `canFacilitateSessions` is false, they land on `/admin`. Measured with the existing `resolveRoleSet` warning and `users.roles @> '{application_admin,facilitator}'`. Tracked by FU-2.
+- **Topics link hidden, Topics screen reachable by URL:** a non-member administrator sees no Topics link on `/team/:id`, but `/team/:id/topics` still works for administrators (TOPIC-002 admits them, #208). UI choice, not a boundary.
+- **B1 decision (403, not 404):** the route answers a non-admin `403 ADMIN_AREA_ONLY` with a data-independent body; the anonymous `401` equals the unknown-`/api/v1/admin/*` `401`. **Issue #202 AC3 amended** (wording in this file); the Champion accepted the amendment (proposal "Acknowledgements"); UC-01 acceptance reference corrected L351 -> L353.
+- **Exact five-key contract and change control:** `teamId`, `name`, `memberCount`, `engineeringManagerCount`, `deactivated`. Locked by `AdminTeamSummary` (compile-time `Record` key check in `packages/shared`) and the exact-key `toEqual` in `admin-teams.test.ts`. Any change needs a new proposal approved by the Internal Champion and the Executive Stakeholder. Acknowledgement: `proposal.md` "Acknowledgements" (re-confirm at Devon's archive sign-off, 5.6).
+- **Audited successful reads:** `admin.teams_listed` (fail-closed, metadata `team_count` only) and `admin.teams_list_denied` (fail-open, bounded). SIEM note: `topic.denial_audit_suppressed` now also carries `family: "/api/v1/admin/teams"`; the denial budget is shared with default-topics.
+- **0.5 answers:** no CSRF control on team role/EM mutations (FU-9 needed); helmet CSP is **disabled** (`contentSecurityPolicy: false`), so the "CSP forbids inline script" premise does not hold. Security's pre-production review should treat CSP as absent.
+- **R-3 finding:** `authMiddleware` has no disabled-user check; an offboarded admin is bounded by IdP refresh revocation and the 90-minute absolute session cap.
+- **Structural test adjusted (2.6):** `topic-write-rate-limit-structural.test.ts` pinned the denial seam to one importer; it now also allows `routes/admin-teams.ts`.
+- **Threat-model delta:** see `design.md` "Threat-model delta" (new asset: the cross-team team-name list; new entry points `GET /api/v1/admin/teams` and `/admin`).
+- **Not deployable in pieces:** the callback redirect to `/admin` (2.3) and the `/admin` route (3.2) ship together.
+- **FU issue numbers:** FU-1 to FU-9 are unfiled; fill in once the coordinator files them.
+- **Manual smoke (5.3, non-gating, not done):** facilitator login lands on `/sessions/new`; `admin-001` (zero memberships, no dev seed so the empty state is expected) lands on `/admin`.
