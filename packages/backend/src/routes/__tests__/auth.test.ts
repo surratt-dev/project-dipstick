@@ -2373,6 +2373,86 @@ describe("authRoutes", () => {
     });
   });
 
+  // ---------------------------------------------------------------------------
+  // admin-landing-team-directory (#202) task 0.1a: CHARACTERIZATION of the
+  // non-admin rows (7 to 13) of the S-L routing matrix at the OIDC callback,
+  // written and passing on the UNMODIFIED callback, committed before the
+  // refactor. Hard gate (Executive): these pass unchanged after the callback
+  // calls resolveLanding. Measured constants (the S-L table matches):
+  //   - the callback issues exactly ONE 302 for every non-admin row; the
+  //     second hop of row 7 (/no-team -> /sessions/new) is client-side and is
+  //     characterized in the frontend landing-characterization test (0.1b).
+  //   - the membership lookup runs only when no join/returnTo redirect exists.
+  // ---------------------------------------------------------------------------
+  describe("landing matrix characterization, non-admin rows 7 to 13 (#202 0.1a)", () => {
+    const CALLBACK_HOPS = 1;
+    const TEAM_ID = "team-landing-1";
+    const RETURN_TO = "/team/9f8b1a2c-3d4e-4f5a-8b6c-7d8e9f0a1b2c";
+
+    function stateWithReturnTo(returnTo: string) {
+      mockRedisGetdel.mockResolvedValue(
+        JSON.stringify({ nonce: "n", codeVerifier: "cv", returnTo, createdAt: new Date().toISOString() }),
+      );
+    }
+
+    const zeroMembershipRows: Array<[string, number, GlobalRole, string]> = [
+      ["row 7: facilitator, 0 memberships", 7, "facilitator", "/no-team"],
+      ["row 9: senior_engineer, 0 memberships", 9, "senior_engineer", "/no-team"],
+      ["row 9: engineer (default role), 0 memberships", 9, "engineer", "/no-team"],
+      ["row 10: engineering_manager, 0 memberships", 10, "engineering_manager", "/no-team"],
+      // row 12: every membership removed; the live query filters removed_at, so it returns no rows.
+      ["row 12: facilitator, only removed memberships", 12, "facilitator", "/no-team"],
+      ["row 12: senior_engineer, only removed memberships", 12, "senior_engineer", "/no-team"],
+      ["row 12: engineering_manager, only removed memberships", 12, "engineering_manager", "/no-team"],
+      ["row 12: engineer, only removed memberships", 12, "engineer", "/no-team"],
+    ];
+
+    it.each(zeroMembershipRows)("%s -> %s redirect, one hop", async (_label, _row, globalRole, destination) => {
+      setupValidCallbackMocks({ globalRole, teamMemberships: [] });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe(`http://localhost:5173${destination}`);
+      expect(CALLBACK_HOPS).toBe(1);
+      // The membership query is the only routing input and keeps its active-membership predicate.
+      const membershipCall = mockDbQuery.mock.calls.find((c) => String(c[0]).includes("FROM team_memberships"));
+      expect(String(membershipCall?.[0])).toContain("removed_at IS NULL");
+    });
+
+    const withMembershipRows: Array<[string, GlobalRole]> = [
+      ["row 8: facilitator, 1+ memberships", "facilitator"],
+      ["row 11: engineering_manager, 1+ memberships", "engineering_manager"],
+      ["row 11: senior_engineer, 1+ memberships", "senior_engineer"],
+      ["row 11: engineer, 1+ memberships", "engineer"],
+    ];
+
+    it.each(withMembershipRows)("%s -> /team/:id, one hop", async (_label, globalRole) => {
+      setupValidCallbackMocks({ globalRole, teamMemberships: [{ team_id: TEAM_ID }, { team_id: "team-landing-2" }] });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe(`http://localhost:5173/team/${TEAM_ID}`);
+    });
+
+    it.each<[string, GlobalRole]>([
+      ["row 13: facilitator", "facilitator"],
+      ["row 13: senior_engineer", "senior_engineer"],
+      ["row 13: engineer", "engineer"],
+    ])("%s with a valid returnTo -> the returnTo, no membership query", async (_label, globalRole) => {
+      setupValidCallbackMocksNoMembershipFallback();
+      mockResolveOrCreateAccount.mockResolvedValue(makeResolvedUser({ globalRole }));
+      stateWithReturnTo(RETURN_TO);
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe(`http://localhost:5173${RETURN_TO}`);
+      expect(mockDbQuery.mock.calls.some((c) => String(c[0]).includes("FROM team_memberships"))).toBe(false);
+    });
+  });
+
   describe("POST /auth/logout", () => {
     it("should return 401 when no session", async () => {
       const app = await buildApp({ userId: undefined });

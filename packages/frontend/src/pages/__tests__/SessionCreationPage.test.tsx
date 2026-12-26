@@ -663,6 +663,22 @@ describe("facilitator-session-entry-point: re-sync on a role-denied picker (D5a)
     expect(mockRefreshSession).toHaveBeenCalledTimes(1);
   });
 
+  // admin-landing-team-directory (#202) task 0.4: the page ignores the resolved value, so the
+  // return-type change in 3.1 cannot change what it renders. Green before the change.
+  it.each([
+    ["undefined", undefined],
+    ["null", null],
+    ["a session", { user: { id: "x" }, teamMemberships: [] }],
+  ])("(i) a 403 still shows the error state when refreshSession resolves to %s (#202 0.4)", async (_label, resolved) => {
+    (mockRefreshSession as unknown as { mockResolvedValueOnce: (v: unknown) => void }).mockResolvedValueOnce(resolved);
+    setSession({ teamMemberships: HOME_MEMBERSHIPS });
+    mockFetchSequence(FORBIDDEN_403);
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId("picker-error")).toBeInTheDocument());
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+  });
+
   it("(i) a network error from eligible-teams does not call refreshSession", async () => {
     global.fetch = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch"));
     renderPage();
