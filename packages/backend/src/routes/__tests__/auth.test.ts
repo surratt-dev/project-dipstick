@@ -2453,6 +2453,139 @@ describe("authRoutes", () => {
     });
   });
 
+  // ---------------------------------------------------------------------------
+  // admin-landing-team-directory (#202) task 2.3: S-L matrix rows 1 to 6, 12 and 13's administrator
+  // cases at the callback, through resolveLanding. The non-admin characterization above passes
+  // unchanged alongside these.
+  // ---------------------------------------------------------------------------
+  describe("landing matrix, administrator rows at the callback (#202 2.3)", () => {
+    const RETURN_TO = "/team/9f8b1a2c-3d4e-4f5a-8b6c-7d8e9f0a1b2c";
+
+    it("row 1: an administrator with no membership lands on /admin in one hop, never /no-team", async () => {
+      setupValidCallbackMocks({ globalRole: "application_admin", teamMemberships: [] });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe("http://localhost:5173/admin");
+      expect(res.headers.location).not.toContain("no-team");
+    });
+
+    it("row 1: the administrator test adds no database query (only the membership lookup runs)", async () => {
+      setupValidCallbackMocks({ globalRole: "application_admin", teamMemberships: [] });
+      const app = await buildApp();
+      await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(mockDbQuery.mock.calls.filter((c) => /FROM users|global_role/i.test(String(c[0])))).toHaveLength(0);
+      expect(mockDbQuery.mock.calls.filter((c) => /FROM team_memberships/i.test(String(c[0])))).toHaveLength(1);
+    });
+
+    it("row 2: an administrator redeeming a join link goes to the join target, not /admin", async () => {
+      setupValidCallbackMocksNoMembershipFallback();
+      mockResolveOrCreateAccount.mockResolvedValue(makeResolvedUser({ globalRole: "application_admin" }));
+      mockRedisGetdel.mockResolvedValue(
+        JSON.stringify({ nonce: "n", codeVerifier: "cv", pendingJoinToken: "join-tok-1", createdAt: new Date().toISOString() }),
+      );
+      mockDbQuery.mockResolvedValueOnce({
+        rows: [{ id: "link-1", team_id: "team-joined", expires_at: new Date(Date.now() + 3600_000), revoked_at: null }],
+      });
+      queueJoinFlowDbConnects([{ id: "membership-1" }]);
+      mockDbQuery.mockResolvedValueOnce({ rows: [] });
+
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe("http://localhost:5173/team/team-joined?newMember=true");
+    });
+
+    it("row 3: an administrator with a valid returnTo goes to the returnTo", async () => {
+      setupValidCallbackMocksNoMembershipFallback();
+      mockResolveOrCreateAccount.mockResolvedValue(makeResolvedUser({ globalRole: "application_admin" }));
+      mockRedisGetdel.mockResolvedValue(
+        JSON.stringify({ nonce: "n", codeVerifier: "cv", returnTo: RETURN_TO, createdAt: new Date().toISOString() }),
+      );
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.headers.location).toBe(`http://localhost:5173${RETURN_TO}`);
+    });
+
+    it.each(["//evil.example", "/\\evil.example", "https://evil.example"])(
+      "row 3: a rejected returnTo %s is never stored, so the administrator falls through to /admin",
+      async (hostile) => {
+        // validateReturnTo is the sole validator and its allow-list is unchanged (D8).
+        const debug = vi.fn();
+        expect(validateReturnTo(hostile, { debug } as unknown as FastifyBaseLogger)).toBeNull();
+
+        // /auth/login stores no returnTo for it ...
+        const loginApp = await buildApp();
+        await loginApp.inject({ method: "GET", url: "/auth/login?returnTo=" + encodeURIComponent(hostile) });
+        const stored = JSON.parse(mockRedisSetex.mock.calls[0]![2] as string);
+        expect(stored.returnTo).toBeUndefined();
+
+        // ... so the callback, handed that state, lands on /admin and never on the raw value.
+        setupValidCallbackMocks({ globalRole: "application_admin", teamMemberships: [] });
+        mockRedisGetdel.mockResolvedValue(JSON.stringify({ ...stored, createdAt: new Date().toISOString() }));
+        const app = await buildApp();
+        const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+        expect(res.headers.location).toBe("http://localhost:5173/admin");
+        expect(res.headers.location).not.toContain("evil");
+      },
+    );
+
+    it("row 4: an administrator with one membership lands on /team/:id", async () => {
+      setupValidCallbackMocks({ globalRole: "application_admin", teamMemberships: [{ team_id: "team-a" }] });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.headers.location).toBe("http://localhost:5173/team/team-a");
+    });
+
+    it("row 5: an administrator with several memberships lands on one of their teams", async () => {
+      setupValidCallbackMocks({
+        globalRole: "application_admin",
+        teamMemberships: [{ team_id: "team-a" }, { team_id: "team-b" }],
+      });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(["http://localhost:5173/team/team-a", "http://localhost:5173/team/team-b"]).toContain(res.headers.location);
+    });
+
+    it("row 6: combined admin and facilitator claims resolve to application_admin and land on /admin", async () => {
+      // account-resolver keeps the highest-precedence role (admin) and discards facilitator.
+      setupValidCallbackMocks({ globalRole: "application_admin", teamMemberships: [] });
+      mockResolveOrCreateAccount.mockResolvedValue(
+        makeResolvedUser({ globalRole: "application_admin", roles: ["application_admin", "facilitator"] }),
+      );
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.headers.location).toBe("http://localhost:5173/admin");
+    });
+
+    it("row 12: an administrator whose memberships are all removed lands on /admin", async () => {
+      setupValidCallbackMocks({ globalRole: "application_admin", teamMemberships: [] });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.headers.location).toBe("http://localhost:5173/admin");
+      expect(String(mockDbQuery.mock.calls.find((c) => /FROM team_memberships/.test(String(c[0])))?.[0])).toContain(
+        "removed_at IS NULL",
+      );
+    });
+
+    it("the server still sends a zero-membership facilitator to /no-team (the facilitator step is client-side)", async () => {
+      setupValidCallbackMocks({ globalRole: "facilitator", teamMemberships: [] });
+      const app = await buildApp();
+      const res = await app.inject({ method: "GET", url: "/auth/callback?state=valid&code=abc" });
+
+      expect(res.headers.location).toBe("http://localhost:5173/no-team");
+    });
+  });
+
   describe("POST /auth/logout", () => {
     it("should return 401 when no session", async () => {
       const app = await buildApp({ userId: undefined });

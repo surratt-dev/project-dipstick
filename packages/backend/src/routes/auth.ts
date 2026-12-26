@@ -30,6 +30,7 @@ import { withAuditTransaction } from "../auth/audit-write-transaction.js";
 import { resolveJoinLandingPath } from "../auth/join-landing-path.js";
 import { resolveActorGlobalRole } from "../realtime/connection-reauthorization.js";
 import { UUID_PATTERN_SOURCE } from "./uuid.js";
+import { resolveLanding } from "@dipstick/shared";
 import type { AuthSession, DevLoginOption, DevLoginOptionsResponse } from "@dipstick/shared";
 
 const STATE_TTL_SECONDS = 600; // 10 minutes
@@ -587,12 +588,18 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
            LIMIT 1`,
           [user.id],
         );
-        if ((membershipsResult.rows as { team_id: string }[]).length > 0) {
-          const firstTeam = membershipsResult.rows[0] as { team_id: string };
-          redirectUrl = `/team/${firstTeam.team_id}`;
-        } else {
-          redirectUrl = "/no-team";
-        }
+        const firstTeam = (membershipsResult.rows as { team_id: string }[])[0];
+        // admin-landing-team-directory (#202) design D1: the precedence lives in ONE place,
+        // resolveLanding (packages/shared, marker LANDING-PRECEDENCE:). The administrator test
+        // reuses the already-resolved user.globalRole: no extra query. canFacilitateSessions is
+        // false ON PURPOSE: the server does not evaluate the facilitator step (that carve-out is
+        // enforced client-side), so a zero-membership facilitator still gets /no-team here and the
+        // client moves them on, exactly as before this change. Do not "fix" it.
+        redirectUrl = resolveLanding({
+          firstTeamId: firstTeam?.team_id ?? null,
+          canAdministerTeams: isApplicationAdmin(user.globalRole),
+          canFacilitateSessions: false,
+        });
       }
 
       await request.session.save();
