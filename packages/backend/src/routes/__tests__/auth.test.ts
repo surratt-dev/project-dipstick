@@ -2699,6 +2699,79 @@ describe("authRoutes", () => {
       expect(res.json().canFacilitateSessions).toBe(false);
     });
 
+    // admin-landing-team-directory (#202) tasks 2.1 and 2.2.
+    describe("canAdministerTeams and no-store (#202)", () => {
+      const ROLES = ["application_admin", "engineering_manager", "facilitator", "senior_engineer", "engineer"] as const;
+      const sessionRows = (role: string) => {
+        mockDbQuery
+          .mockResolvedValueOnce({
+            rows: [{ id: "user-1", display_name: "Alice", email: "alice@example.com", global_role: role }],
+          })
+          .mockResolvedValueOnce({ rows: [] });
+      };
+
+      it.each(ROLES)("%s: canAdministerTeams is true only for application_admin, and never with canFacilitateSessions", async (role) => {
+        sessionRows(role);
+        const app = await buildApp({ sessionCreatedAt: new Date().toISOString() });
+        const body = (await app.inject({ method: "GET", url: "/auth/session" })).json();
+
+        expect(body.canAdministerTeams).toBe(role === "application_admin");
+        expect(body.canFacilitateSessions).toBe(role === "facilitator");
+        expect(body.canAdministerTeams && body.canFacilitateSessions).toBe(false);
+      });
+
+      it.each(ROLES)("%s: the response carries exactly the documented keys and no raw role", async (role) => {
+        sessionRows(role);
+        const app = await buildApp({ sessionCreatedAt: new Date().toISOString() });
+        const body = (await app.inject({ method: "GET", url: "/auth/session" })).json();
+
+        expect(Object.keys(body).sort()).toEqual(
+          ["canAdministerTeams", "canFacilitateSessions", "expiresAt", "sessionCreatedAt", "teamMemberships", "user"].sort(),
+        );
+        expect(Object.keys(body.user).sort()).toEqual(["displayName", "email", "id"]);
+        expect(JSON.stringify(body)).not.toContain("globalRole");
+        expect(JSON.stringify(body)).not.toContain("global_role");
+        for (const value of Object.values(body)) expect(ROLES as readonly unknown[]).not.toContain(value);
+      });
+
+      it("reads users once and computes both flags from that one row", async () => {
+        sessionRows("application_admin");
+        const app = await buildApp({ sessionCreatedAt: new Date().toISOString() });
+        await app.inject({ method: "GET", url: "/auth/session" });
+
+        const userReads = mockDbQuery.mock.calls.filter((c) => /FROM users/i.test(String(c[0])));
+        expect(userReads).toHaveLength(1);
+      });
+
+      it("is live: a role changed in the database between two calls on one session is reflected", async () => {
+        sessionRows("engineer");
+        const app = await buildApp({ sessionCreatedAt: new Date().toISOString() });
+        expect((await app.inject({ method: "GET", url: "/auth/session" })).json().canAdministerTeams).toBe(false);
+
+        sessionRows("application_admin");
+        expect((await app.inject({ method: "GET", url: "/auth/session" })).json().canAdministerTeams).toBe(true);
+
+        sessionRows("facilitator");
+        expect((await app.inject({ method: "GET", url: "/auth/session" })).json().canAdministerTeams).toBe(false);
+      });
+
+      it("sends Cache-Control: no-store on the 200 and on the 401s", async () => {
+        sessionRows("application_admin");
+        const app = await buildApp({ sessionCreatedAt: new Date().toISOString() });
+        expect((await app.inject({ method: "GET", url: "/auth/session" })).headers["cache-control"]).toBe("no-store");
+
+        mockDbQuery.mockResolvedValueOnce({ rows: [] });
+        const userGone = await app.inject({ method: "GET", url: "/auth/session" });
+        expect(userGone.statusCode).toBe(401);
+        expect(userGone.headers["cache-control"]).toBe("no-store");
+
+        const anon = await buildApp({ userId: undefined });
+        const anonRes = await anon.inject({ method: "GET", url: "/auth/session" });
+        expect(anonRes.statusCode).toBe(401);
+        expect(anonRes.headers["cache-control"]).toBe("no-store");
+      });
+    });
+
     it("4.5: a global_role change between two calls within the same session lifetime is reflected on the second call", async () => {
       mockDbQuery
         .mockResolvedValueOnce({

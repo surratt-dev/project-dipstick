@@ -179,6 +179,7 @@ function makeSession(overrides: Partial<AuthSession> = {}): AuthSession {
     sessionCreatedAt: "",
     expiresAt: "",
     canFacilitateSessions: true,
+    canAdministerTeams: false,
     ...overrides,
   };
 }
@@ -300,6 +301,7 @@ describe("TeamPage — facilitator entry point (facilitator-session-entry-point)
     setSession(
       makeSession({
         canFacilitateSessions: false,
+        canAdministerTeams: false,
         teamMemberships: [{ teamId: "t1", teamName: "Alpha", role: "engineering_manager" }],
       }),
     );

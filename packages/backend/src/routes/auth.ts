@@ -22,6 +22,7 @@ import {
 } from "../teams/template-constraint-violation.js";
 import { isTemplateTeam, writeTemplateAccessDenial } from "../teams/template-team-guard.js";
 import { MissingClaimError } from "../auth/errors.js";
+import { isApplicationAdmin } from "../auth/role-map.js";
 import { sanitizeOidcError } from "../auth/oidc-error-sanitizer.js";
 import { writeSessionInvalidatedAuditRow } from "../auth/session-invalidation-audit.js";
 import { writeFailOpenAuditRow } from "../auth/fail-open-audit-write.js";
@@ -753,6 +754,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   // GET /auth/session
   app.get("/session", async (request, reply) => {
+    // admin-landing-team-directory (#202) task 2.2: this response now carries a role-derived flag
+    // (canAdministerTeams), so no intermediary or browser cache may keep it. Set before any return.
+    reply.header("Cache-Control", "no-store");
     const session = request.session as unknown as SessionData;
 
     if (!session?.userId) {
@@ -826,6 +830,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       // session blob (session.* here is the Redis-backed SessionData, which
       // deliberately never carries global_role).
       canFacilitateSessions: user.global_role === "facilitator",
+      // admin-landing-team-directory (#202) design D3: a UX routing hint, not
+      // access control (the endpoint is the gate). Computed from the SAME
+      // single users row as canFacilitateSessions above (no second read), so
+      // the two flags cannot disagree. NEVER expose global_role itself.
+      canAdministerTeams: isApplicationAdmin(user.global_role),
     };
 
     return reply.send(authSession);

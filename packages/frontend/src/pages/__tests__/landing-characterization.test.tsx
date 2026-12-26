@@ -51,7 +51,8 @@ function session(opts: { memberships: number; canFacilitateSessions: boolean }):
     sessionCreatedAt: "",
     expiresAt: "",
     canFacilitateSessions: opts.canFacilitateSessions,
-  } as AuthSession;
+    canAdministerTeams: false,
+  };
 }
 
 const NO_TEAM_COPY = /ask your facilitator|join link|not yet a member/i;

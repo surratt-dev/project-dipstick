@@ -26,6 +26,75 @@ export interface AuthSession {
    * distinction.
    */
   canFacilitateSessions: boolean;
+  /**
+   * UX routing hint only. Not access control. Never gate data on this flag;
+   * the server endpoint is the gate.
+   *
+   * admin-landing-team-directory (#202) design D3: computed live on every
+   * /auth/session call from the same `users.global_role` row that yields
+   * `canFacilitateSessions` (never the Redis blob), true only for an
+   * application administrator. `globalRole` itself, or any raw role value,
+   * MUST NOT be added to AuthSession (same rule as `canFacilitateSessions`).
+   */
+  canAdministerTeams: boolean;
+}
+
+/**
+ * One row of the administrator's team directory (`GET /api/v1/admin/teams`).
+ *
+ * EXACTLY these five keys. This is a locked contract: the directory must never
+ * become a cross-team comparison surface (no session counts, last-session date,
+ * vote, trend or action-item data, no per-user or facilitator identity, no
+ * creation timestamp). A type-level test in `packages/shared` and an exact-key
+ * `toEqual` in the backend fail the build on any added or removed key. Changing
+ * the set needs a new OpenSpec proposal approved by the Internal Champion and
+ * the Executive Stakeholder.
+ */
+export interface AdminTeamSummary {
+  teamId: string;
+  name: string;
+  /** Active memberships (`removed_at IS NULL`) of either membership role. */
+  memberCount: number;
+  /** Active memberships with role `engineering_manager`. */
+  engineeringManagerCount: number;
+  /** Derived from `teams.deactivated_at`; the timestamp is never returned. */
+  deactivated: boolean;
+}
+
+export interface AdminTeamsResponse {
+  teams: AdminTeamSummary[];
+}
+
+/**
+ * LANDING-PRECEDENCE: the one written definition of where an authenticated
+ * user lands. Steps 2 to 5 of the order below are implemented here, once, and
+ * called by the OIDC callback, `AuthenticatedLanding` and `NoTeamPage`. No
+ * caller re-implements the order.
+ *
+ *   1. A valid join or `returnTo` redirect (NOT part of this function: it is
+ *      the callback's join/`returnTo` handling, which runs before the call;
+ *      the client has no step 1 at landing time).
+ *   2. `/team/:firstTeamId` if the user has at least one active membership.
+ *   3. `/admin` if `canAdministerTeams`.
+ *   4. `/sessions/new` if `canFacilitateSessions`.
+ *   5. `/no-team`.
+ *
+ * Steps 3 and 4 cannot both be true today (role precedence: admin outranks
+ * facilitator), but both stay so the function remains correct if flag logic
+ * changes. The OIDC callback passes `canFacilitateSessions: false` on purpose:
+ * the server does not evaluate step 4 (the facilitator carve-out stays
+ * client-side), so a zero-membership facilitator still lands on `/no-team`
+ * there, exactly as before this function existed.
+ */
+export function resolveLanding(input: {
+  firstTeamId: string | null;
+  canAdministerTeams: boolean;
+  canFacilitateSessions: boolean;
+}): string {
+  if (input.firstTeamId !== null) return `/team/${input.firstTeamId}`;
+  if (input.canAdministerTeams) return "/admin";
+  if (input.canFacilitateSessions) return "/sessions/new";
+  return "/no-team";
 }
 
 // Persona login (local-dev-only sign-in shortcut). Shared so the frontend's

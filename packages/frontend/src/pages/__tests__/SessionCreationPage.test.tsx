@@ -31,6 +31,7 @@ vi.mock("../../auth/AuthContext.js", () => ({
       sessionCreatedAt: "",
       expiresAt: "",
       canFacilitateSessions: true,
+      canAdministerTeams: false,
     },
     loading: false,
     refreshSession: vi.fn(),
@@ -77,6 +78,7 @@ const DEFAULT_SESSION: AuthSession = {
   sessionCreatedAt: "",
   expiresAt: "",
   canFacilitateSessions: true,
+  canAdministerTeams: false,
 };
 
 function setSession(overrides: Partial<AuthSession> | null) {

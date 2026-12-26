@@ -117,6 +117,7 @@ describe("App routing", () => {
       sessionCreatedAt: "",
       expiresAt: "",
       canFacilitateSessions: false,
+      canAdministerTeams: false,
     };
     mockUseAuth.mockReturnValue({ session, loading: false });
     render(<TestApp initialEntry="/" />);
@@ -130,6 +131,7 @@ describe("App routing", () => {
       sessionCreatedAt: "",
       expiresAt: "",
       canFacilitateSessions: false,
+      canAdministerTeams: false,
     };
     mockUseAuth.mockReturnValue({ session, loading: false });
     render(<TestApp initialEntry="/" />);
@@ -155,6 +157,7 @@ describe("App routing", () => {
       sessionCreatedAt: "",
       expiresAt: "",
       canFacilitateSessions: false,
+      canAdministerTeams: false,
     };
     mockUseAuth.mockReturnValue({ session, loading: false });
     render(<TestApp initialEntry="/no-team" />);
@@ -178,6 +181,7 @@ describe("App routing", () => {
         sessionCreatedAt: "",
         expiresAt: "",
         canFacilitateSessions: false,
+        canAdministerTeams: false,
       };
       mockUseAuth.mockReturnValue({ session, loading: false });
       render(<TestApp initialEntry="/" />);
@@ -192,6 +196,7 @@ describe("App routing", () => {
         sessionCreatedAt: "",
         expiresAt: "",
         canFacilitateSessions: true,
+        canAdministerTeams: false,
       };
       mockUseAuth.mockReturnValue({ session, loading: false });
       render(<TestApp initialEntry="/" />);
@@ -206,6 +211,7 @@ describe("App routing", () => {
         sessionCreatedAt: "",
         expiresAt: "",
         canFacilitateSessions: false,
+        canAdministerTeams: false,
       };
       mockUseAuth.mockReturnValue({ session, loading: false });
       render(<TestApp initialEntry="/no-team" />);
@@ -227,6 +233,7 @@ describe("App routing", () => {
         sessionCreatedAt: "",
         expiresAt: "",
         canFacilitateSessions: true,
+        canAdministerTeams: false,
       };
       mockUseAuth.mockReturnValue({ session, loading: false });
       render(<TestApp initialEntry="/no-team" />);
@@ -241,6 +248,7 @@ describe("App routing", () => {
         sessionCreatedAt: "",
         expiresAt: "",
         canFacilitateSessions: true,
+        canAdministerTeams: false,
       };
       mockUseAuth.mockReturnValue({ session, loading: false });
       render(<TestApp initialEntry="/" />);

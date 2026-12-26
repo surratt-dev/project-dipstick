@@ -36,6 +36,7 @@ const noTeamSession: AuthSession = {
   sessionCreatedAt: "",
   expiresAt: "",
   canFacilitateSessions: false,
+  canAdministerTeams: false,
 };
 
 const withTeamSession: AuthSession = {
@@ -44,6 +45,7 @@ const withTeamSession: AuthSession = {
   sessionCreatedAt: "",
   expiresAt: "",
   canFacilitateSessions: false,
+  canAdministerTeams: false,
 };
 
 const facilitatorNoTeamSession: AuthSession = {
@@ -52,6 +54,7 @@ const facilitatorNoTeamSession: AuthSession = {
   sessionCreatedAt: "",
   expiresAt: "",
   canFacilitateSessions: true,
+  canAdministerTeams: false,
 };
 
 describe("NoTeamPage", () => {

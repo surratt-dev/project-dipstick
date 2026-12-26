@@ -281,6 +281,7 @@ describe("Auth types", () => {
       sessionCreatedAt: "2024-01-01",
       expiresAt: "2024-01-02",
       canFacilitateSessions: false,
+      canAdministerTeams: false,
     };
     expectTypeOf(authSession).toMatchTypeOf<AuthSession>();
     expectTypeOf<AuthSession>().toHaveProperty("user").toHaveProperty("id").toBeString();
