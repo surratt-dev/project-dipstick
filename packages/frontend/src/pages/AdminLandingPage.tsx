@@ -26,8 +26,8 @@ const REQUEST_TIMEOUT_MS = 10_000;
 
 /** Lower-case canonical UUID: the only teamId the page will turn into a link. */
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/** Unicode bidi control characters (U+202A to U+202E, U+2066 to U+2069), removed for display only. */
-const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/g;
+/** Unicode bidi controls (U+061C, U+200E/F, U+202A-E, U+2066-9) and zero-width characters (U+200B-D, U+2060, U+FEFF), removed for display only. */
+const BIDI_CONTROLS = /[\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g;
 
 export function stripBidiControls(name: string): string {
   return name.replace(BIDI_CONTROLS, "");
